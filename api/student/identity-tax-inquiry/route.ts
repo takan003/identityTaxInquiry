@@ -12,6 +12,7 @@ import {
 } from "../../../lib/identity-tax-inquiry";
 import {
   MAINTENANCE_TITLE,
+  matchesInquiryTarget,
   parseRecordInput,
   periodLabelOf,
   windowStateOf,
@@ -77,6 +78,7 @@ export async function GET(request: NextRequest) {
     const settings = await getSettings();
     const period = periodLabelOf(await getCurrentPeriod());
     const windowState = windowStateOf(settings);
+    const inquiryTarget = matchesInquiryTarget(settings.inquiryTargets, student);
 
     if (!settings.enabled) {
       return NextResponse.json(
@@ -87,6 +89,7 @@ export async function GET(request: NextRequest) {
           record: null,
           period,
           windowState,
+          inquiryTarget,
           student: { name: student.name, className: student.className },
         },
         { headers: noStore }
@@ -102,6 +105,7 @@ export async function GET(request: NextRequest) {
         record,
         period,
         windowState,
+        inquiryTarget,
         student: { name: student.name, className: student.className },
       },
       { headers: noStore }
@@ -153,7 +157,10 @@ export async function POST(request: NextRequest) {
 
     const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
     const confirm = body?.action === "confirm";
-    const parsed = parseRecordInput(body, settings, confirm ? "confirm" : "draft");
+    const inquiryTarget = matchesInquiryTarget(settings.inquiryTargets, student);
+    const parsed = parseRecordInput(body, settings, confirm ? "confirm" : "draft", {
+      taxTarget: inquiryTarget,
+    });
     if (!parsed.ok) {
       return NextResponse.json(
         { success: false, message: parsed.message },
@@ -167,6 +174,7 @@ export async function POST(request: NextRequest) {
       value: parsed.value,
       confirm,
       settings,
+      taxTarget: inquiryTarget,
     });
     if (!result.ok) {
       return NextResponse.json(

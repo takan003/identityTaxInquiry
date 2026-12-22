@@ -45,6 +45,7 @@ export default function IdentityTaxInquiryStudentPage() {
   const [windowState, setWindowState] = useState<IdentityWindowState>("unset");
   const [period, setPeriod] = useState("");
   const [maintenance, setMaintenance] = useState(false);
+  const [inquiryTarget, setInquiryTarget] = useState(true);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState<"draft" | "confirm" | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
@@ -87,6 +88,7 @@ export default function IdentityTaxInquiryStudentPage() {
       setSettings((data.settings as IdentityTaxInquirySettings) ?? null);
       setWindowState((data.windowState as IdentityWindowState) ?? "unset");
       setPeriod(typeof data.period === "string" ? data.period : "");
+      setInquiryTarget(data.inquiryTarget !== false);
       setStudent((data.student as StudentPayload["student"]) ?? null);
       const current = (data.record as IdentityTaxInquiryRecord | null) ?? null;
       setRecord(current);
@@ -121,7 +123,7 @@ export default function IdentityTaxInquiryStudentPage() {
           return;
         }
       }
-      if (settings && needsTaxInquiry(selections, settings)) {
+      if (settings && inquiryTarget && needsTaxInquiry(selections, settings)) {
         const complete = (info: { idNumber: string }) => isValidIdNumber(info.idNumber);
         if (taxSubject === "both" && !(complete(father) && complete(mother))) {
           setToast({ kind: "error", text: "請填寫父、母雙方的身分證字號" });
@@ -182,7 +184,7 @@ export default function IdentityTaxInquiryStudentPage() {
   };
 
   const canEdit = !maintenance && windowState === "open" && Boolean(settings);
-  const taxRequired = settings ? needsTaxInquiry(selections, settings) : false;
+  const taxRequired = settings ? inquiryTarget && needsTaxInquiry(selections, settings) : false;
 
   /** 勾選／取消身分別（互斥群組自動取消同組其他選項） */
   const toggleIdentity = (def: IdentityOptionDef) => {

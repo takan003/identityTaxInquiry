@@ -3,6 +3,7 @@ import { scopedDb } from "@/lib/module-db";
 import { getCacheTtlSeconds, getCurrentPeriod } from "@/lib/settings-server";
 import type { SchoolPeriod } from "@/types/settings";
 import { isActiveEntry } from "@/lib/roster";
+import { getSchoolClassesSetting } from "@/lib/module-host-data";
 import { cachedRead, invalidateReadCache } from "@/lib/read-cache";
 import { rosterCollection } from "@/types/roster";
 import {
@@ -27,6 +28,7 @@ import {
   type IdentityTaxInquirySettings,
   type InquiryRow,
   type InquiryStats,
+  type InquiryTargetOptions,
   type RecordInput,
   type TaxInquiryStatus,
   type TaxInquiryState,
@@ -205,6 +207,8 @@ export async function saveStudentRecord(input: {
   value: RecordInput;
   confirm: boolean;
   settings: IdentityTaxInquirySettings;
+  /** 是否屬於本次查調對象（false＝不列入查調；省略時相容舊行為視為 true） */
+  taxTarget?: boolean;
   now?: number;
 }): Promise<SaveRecordResult> {
   const now = input.now ?? Date.now();
@@ -220,7 +224,8 @@ export async function saveStudentRecord(input: {
 
   const id = recordDocId(input.period, input.student.uid);
   const existing = await getRecord(input.period, input.student.uid);
-  const required = needsTaxInquiry(input.value.identitySelections, input.settings);
+  const required =
+    input.taxTarget !== false && needsTaxInquiry(input.value.identitySelections, input.settings);
   const previousTax = existing?.taxInquiry;
 
   let taxInquiry: TaxInquiryState;
@@ -369,6 +374,96 @@ export async function loadClassStudents(
       return a.name.localeCompare(b.name, "zh-Hant");
     });
     return students;
+  });
+}
+
+/**
+ * 年級／班級清單（管理端挑選「本次查調對象」用）。
+ * 只讀學校年段班級設定（1 份設定文件），不讀學生名冊；結果短暫快取。
+ */
+export async function loadInquiryTargetOptions(): Promise<InquiryTargetOptions> {
+  return cachedRead(`${CACHE_PREFIX}target-options`, await ttlMs(), async () => {
+    const setting = await getSchoolClassesSetting();
+    return {
+      grades: setting.grades.map((grade) => ({
+        value: String(grade.grade),
+        label: grade.name || `${grade.grade} 年級`,
+      })),
+      classes: setting.grades.flatMap((grade) =>
+        grade.classes.map((item) => ({
+          code: item.code,
+          name: item.name || item.code,
+          grade: String(grade.grade),
+        }))
+      ),
+    };
+  });
+}
+
+function rosterStudentOf(data: Record<string, unknown>): RosterStudent | null {
+  if (!isActiveEntry(data)) return null;
+  const uid = typeof data.uid === "string" ? data.uid.trim() : "";
+  if (!uid) return null;
+  const classCode = typeof data.classCode === "string" ? data.classCode : "";
+  return {
+    uid,
+    name: typeof data.name === "string" ? data.name : "",
+    studentId: typeof data.studentId === "string" ? data.studentId : "",
+    seatNo: typeof data.seatNo === "string" ? data.seatNo : String(data.seatNo ?? ""),
+    grade: typeof data.grade === "string" ? data.grade : "",
+    classCode,
+    className: typeof data.className === "string" && data.className ? data.className : classCode,
+  };
+}
+
+function sortRosterStudents(students: RosterStudent[]): RosterStudent[] {
+  return students.sort((a, b) => {
+    const byClass =
+      a.grade.localeCompare(b.grade, "zh-Hant", { numeric: true }) ||
+      a.classCode.localeCompare(b.classCode, "zh-Hant", { numeric: true });
+    if (byClass !== 0) return byClass;
+    const seatA = Number(a.seatNo);
+    const seatB = Number(b.seatNo);
+    if (Number.isFinite(seatA) && Number.isFinite(seatB) && seatA !== seatB) return seatA - seatB;
+    if (a.seatNo !== b.seatNo) return a.seatNo.localeCompare(b.seatNo, "zh-Hant", { numeric: true });
+    return (
+      a.name.localeCompare(b.name, "zh-Hant") ||
+      a.studentId.localeCompare(b.studentId, "zh-Hant", { numeric: true })
+    );
+  });
+}
+
+/**
+ * 依搜尋範圍讀取學生清單（只在管理端實際搜尋時呼叫）：
+ * - `all`：當期全校（僅在使用者明確選「全校」搜尋時讀取，並快取）
+ * - `grade:<年級>`：當期該年級（等值查詢）
+ * - `class:<班級代碼>`：該班（沿用 loadClassStudents 既有班級快取）
+ */
+export async function loadTargetStudents(
+  period: SchoolPeriod,
+  scope: string
+): Promise<RosterStudent[]> {
+  if (scope.startsWith("class:")) {
+    return loadClassStudents(period, scope.slice("class:".length));
+  }
+  const key = `${CACHE_PREFIX}target-students:${scope}:${period.academicYear}-${period.semester}`;
+  return cachedRead(key, await ttlMs(), async () => {
+    let query = scopedDb("identityTaxInquiry")
+      .collection(rosterCollection("student"))
+      .where("academicYear", "==", period.academicYear)
+      .where("semester", "==", period.semester);
+    let limit = 5000;
+    if (scope.startsWith("grade:")) {
+      query = query.where("grade", "==", scope.slice("grade:".length));
+      limit = 500;
+    }
+    const snap = await query.limit(limit).get();
+    const students: RosterStudent[] = [];
+    for (const doc of snap.docs) {
+      const student = rosterStudentOf(doc.data() as Record<string, unknown>);
+      if (student) students.push(student);
+    }
+    return sortRosterStudents(students);
   });
 }
 

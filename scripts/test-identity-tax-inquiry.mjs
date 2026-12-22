@@ -134,29 +134,75 @@ test("malformed ID numbers are still rejected for drafts and confirmations", () 
   }
 });
 
+test("inquiry targets normalize to default whole school and match union scopes", () => {
+  assert.deepEqual(types.normalizeInquiryTargets(undefined), {
+    allSchool: true,
+    grades: [],
+    classes: [],
+    students: [],
+    studentLabels: {},
+  });
+  const normalized = types.normalizeInquiryTargets({
+    allSchool: false,
+    grades: ["1", "1", " 2 "],
+    classes: ["101"],
+    students: ["uid-a", "uid-a", "uid-b"],
+    studentLabels: { "uid-a": "101 1號 王小明", "uid-b": "", "uid-x": "未選學生" },
+  });
+  assert.deepEqual(normalized, {
+    allSchool: false,
+    grades: ["1", "2"],
+    classes: ["101"],
+    students: ["uid-a", "uid-b"],
+    studentLabels: { "uid-a": "101 1號 王小明" },
+  });
+  assert.equal(types.matchesInquiryTarget(normalized, { uid: "x", grade: "1", classCode: "999" }), true);
+  assert.equal(types.matchesInquiryTarget(normalized, { uid: "x", grade: "3", classCode: "102" }), false);
+  assert.equal(types.matchesInquiryTarget(normalized, { uid: "uid-a", grade: "3", classCode: "102" }), true);
+  // 全校設定會清空其他條件，且未設定時相容視為全校
+  assert.deepEqual(
+    types.normalizeInquiryTargets({ allSchool: true, grades: ["1"], students: ["uid-a"] }),
+    { allSchool: true, grades: [], classes: [], students: [], studentLabels: {} }
+  );
+  assert.equal(types.matchesInquiryTarget(undefined, { uid: "x", grade: "3", classCode: "102" }), true);
+});
+
+test("students outside the inquiry target are not required to provide tax ID numbers", () => {
+  const noIds = input({ father: {}, mother: {} });
+  assert.equal(parseRecordInput(noIds, settings, "confirm").ok, false);
+  assert.equal(parseRecordInput(noIds, settings, "confirm", { taxTarget: false }).ok, true);
+});
+
 function storageFixture() {
   const docs = new Map();
   const writes = [];
   let reads = 0;
-  const lib = loadTs(path.join("lib", "identity-tax-inquiry.ts"), {
-    "server-only": {},
-    "@/lib/firebase-admin": {
-      getAdminDb: () => ({
-        collection: () => ({
-          doc: (id) => ({
-            get: async () => {
-              reads += 1;
-              return { id, exists: docs.has(id), data: () => docs.get(id) };
-            },
-            set: async (value, options) => {
-              writes.push({ id, value, options });
-              assert.equal(options, undefined, "replace the record to remove legacy nested names");
-              docs.set(id, JSON.parse(JSON.stringify(value)));
-            },
-          }),
+  const collectionStub = () => ({
+    doc: (id) => ({
+      get: async () => {
+        reads += 1;
+        return { id, exists: docs.has(id), data: () => docs.get(id) };
+      },
+      set: async (value, options) => {
+        writes.push({ id, value, options });
+        assert.equal(options, undefined, "replace the record to remove legacy nested names");
+        docs.set(id, JSON.parse(JSON.stringify(value)));
+      },
+    }),
+    where: () => ({
+      where: () => ({
+        limit: () => ({
+          get: async () => ({ docs: [] }),
         }),
       }),
-    },
+    }),
+  });
+  const dbStub = { collection: collectionStub };
+  const lib = loadTs(path.join("lib", "identity-tax-inquiry.ts"), {
+    "server-only": {},
+    "@/lib/firebase-admin": { getAdminDb: () => dbStub },
+    "@/lib/module-db": { scopedDb: () => dbStub },
+    "@/lib/module-host-data": { getSchoolClassesSetting: async () => ({ grades: [] }) },
     "@/lib/settings-server": {},
     "@/lib/roster": {},
     "@/lib/read-cache": { invalidateReadCache: () => {} },
@@ -175,6 +221,14 @@ function storageFixture() {
   };
   return { lib, docs, writes, saveInput, reads: () => reads };
 }
+
+test("non-target student record does not become a pending tax inquiry", async () => {
+  const { lib, saveInput } = storageFixture();
+  const saved = await lib.saveStudentRecord({ ...saveInput, taxTarget: false });
+  assert.equal(saved.ok, true);
+  assert.equal(saved.record.taxInquiry.required, false);
+  assert.equal(saved.record.taxInquiry.status, "none");
+});
 
 test("stored consent uses server time, is refreshed on resubmit and is cleared by a draft", async () => {
   const { lib, docs, writes, saveInput } = storageFixture();

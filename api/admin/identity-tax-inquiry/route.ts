@@ -9,6 +9,8 @@ import {
   buildInquiryCsv,
   buildInquiryRows,
   getSettings,
+  loadInquiryTargetOptions,
+  loadTargetStudents,
   saveSettings,
   statsOf,
 } from "../../../lib/identity-tax-inquiry";
@@ -60,6 +62,43 @@ export async function GET(request: NextRequest) {
     const classCode = request.nextUrl.searchParams.get("classCode")?.trim() || undefined;
     const format = request.nextUrl.searchParams.get("format");
     const mode = request.nextUrl.searchParams.get("mode");
+
+    if (mode === "target-options" || mode === "target-students") {
+      if (
+        !can(permission, "configure") &&
+        !can(permission, "viewRecords") &&
+        !can(permission, "taxInquiry")
+      ) {
+        return NextResponse.json(
+          { success: false, message: "你沒有查看學生名冊的權限" },
+          { status: 403, headers: noStore }
+        );
+      }
+      if (mode === "target-options") {
+        const options = await loadInquiryTargetOptions();
+        return NextResponse.json({ success: true, options }, { headers: noStore });
+      }
+      const scope = request.nextUrl.searchParams.get("scope")?.trim() ?? "";
+      const scopeValue = scope.startsWith("grade:")
+        ? scope.slice("grade:".length)
+        : scope.startsWith("class:")
+          ? scope.slice("class:".length)
+          : "";
+      const validScope =
+        scope === "all" ||
+        ((scope.startsWith("grade:") || scope.startsWith("class:")) &&
+          scopeValue.length > 0 &&
+          scopeValue.length <= 40 &&
+          !/[\\/\s]/.test(scopeValue));
+      if (!validScope) {
+        return NextResponse.json(
+          { success: false, message: "請提供有效的搜尋範圍" },
+          { status: 400, headers: noStore }
+        );
+      }
+      const students = await loadTargetStudents(periodInfo, scope);
+      return NextResponse.json({ success: true, scope, students }, { headers: noStore });
+    }
 
     if (format === "csv") {
       if (!can(permission, "export")) {
@@ -172,12 +211,25 @@ export async function POST(request: NextRequest) {
       openAt,
       closeAt,
       instructions: normalizeRichHtmlField(body.instructions, 20000),
+      inquiryTargets: body.inquiryTargets,
       identityOptions: optionsRaw,
       updatedAt: Date.now(),
     });
     if (draftSettings.identityOptions.length === 0) {
       return NextResponse.json(
         { success: false, message: "請至少設定一個有效的身分別名稱" },
+        { status: 400, headers: noStore }
+      );
+    }
+    const targets = draftSettings.inquiryTargets;
+    if (
+      !targets.allSchool &&
+      targets.grades.length === 0 &&
+      targets.classes.length === 0 &&
+      targets.students.length === 0
+    ) {
+      return NextResponse.json(
+        { success: false, message: "請至少選擇一個查調對象（年級、班級或學生），或勾選「全校」" },
         { status: 400, headers: noStore }
       );
     }

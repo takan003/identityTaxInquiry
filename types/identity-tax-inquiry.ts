@@ -264,6 +264,45 @@ export const IDENTITY_WINDOW_LABELS: Record<IdentityWindowState, string> = {
   ended: "已超過確認期間",
 };
 
+/** 本次查調對象：全校或指定年級／班級／個別學生（多選聯集） */
+export interface InquiryTargetConfig {
+  /** 全校（true 時忽略下方清單） */
+  allSchool: boolean;
+  /** 年級代碼清單（對應名冊 grade） */
+  grades: string[];
+  /** 班級代碼清單（對應名冊 classCode） */
+  classes: string[];
+  /** 學生 uid 清單 */
+  students: string[];
+  /** 已選學生顯示文字快照（uid → 標籤），避免載入設定時再查名冊 */
+  studentLabels?: Record<string, string>;
+}
+
+export const DEFAULT_INQUIRY_TARGETS: InquiryTargetConfig = {
+  allSchool: true,
+  grades: [],
+  classes: [],
+  students: [],
+  studentLabels: {},
+};
+
+/** 年級／班級清單（來自學校設定，不讀學生名冊） */
+export interface InquiryTargetOptions {
+  grades: Array<{ value: string; label: string }>;
+  classes: Array<{ code: string; name: string; grade: string }>;
+}
+
+/** 單一班級學生（管理端搜尋查調對象用） */
+export interface InquiryTargetStudent {
+  uid: string;
+  name: string;
+  studentId: string;
+  seatNo: string;
+  grade: string;
+  classCode: string;
+  className: string;
+}
+
 export interface IdentityTaxInquirySettings {
   /** 功能總開關（模組層級；預設關閉，fail-safe） */
   enabled: boolean;
@@ -273,6 +312,8 @@ export interface IdentityTaxInquirySettings {
   closeAt: number | null;
   /** 實施說明（純文字） */
   instructions: string;
+  /** 本次查調對象（預設全校） */
+  inquiryTargets: InquiryTargetConfig;
   /** 身分別選項（陣列順序＝顯示順序） */
   identityOptions: IdentityOptionDef[];
   updatedAt: number;
@@ -353,6 +394,7 @@ export const DEFAULT_IDENTITY_TAX_INQUIRY_SETTINGS: IdentityTaxInquirySettings =
   openAt: null,
   closeAt: null,
   instructions: "",
+  inquiryTargets: { allSchool: true, grades: [], classes: [], students: [], studentLabels: {} },
   identityOptions: DEFAULT_IDENTITY_OPTIONS.map((option) => ({
     ...option,
     fields: option.fields.map((field) => ({ ...field, options: [...field.options] })),
@@ -477,6 +519,49 @@ function normalizeOption(raw: unknown, index: number): IdentityOptionDef | null 
   };
 }
 
+/** 寬容讀取查調對象設定（缺欄位回預設全校，並去除重複與超長內容） */
+export function normalizeInquiryTargets(raw: unknown): InquiryTargetConfig {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { allSchool: true, grades: [], classes: [], students: [], studentLabels: {} };
+  }
+  const data = raw as Record<string, unknown>;
+  if (data.allSchool === true) {
+    return { allSchool: true, grades: [], classes: [], students: [], studentLabels: {} };
+  }
+  const students = cleanStringList(data.students, 128, 2000);
+  const labels: Record<string, string> = {};
+  if (data.studentLabels && typeof data.studentLabels === "object" && !Array.isArray(data.studentLabels)) {
+    const studentSet = new Set(students);
+    for (const [uid, label] of Object.entries(data.studentLabels as Record<string, unknown>)) {
+      if (!studentSet.has(uid)) continue;
+      const text = cleanString(label, 100);
+      if (text) labels[uid] = text;
+    }
+  }
+  return {
+    allSchool: false,
+    grades: cleanStringList(data.grades, 20, 20),
+    classes: cleanStringList(data.classes, 40, 200),
+    students,
+    studentLabels: labels,
+  };
+}
+
+/** 判斷學生是否屬於本次查調對象（未設定時視為全校，相容舊設定） */
+export function matchesInquiryTarget(
+  targets: InquiryTargetConfig | null | undefined,
+  student: { uid?: string; grade?: string; classCode?: string }
+): boolean {
+  if (!targets || targets.allSchool !== false) return true;
+  const grade = (student.grade ?? "").trim();
+  const classCode = (student.classCode ?? "").trim();
+  const uid = (student.uid ?? "").trim();
+  if (grade && (targets.grades ?? []).includes(grade)) return true;
+  if (classCode && (targets.classes ?? []).includes(classCode)) return true;
+  if (uid && (targets.students ?? []).includes(uid)) return true;
+  return false;
+}
+
 /** 寬容讀取設定（缺欄位回預設，舊格式自動升級） */
 export function normalizeSettings(raw: unknown): IdentityTaxInquirySettings {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
@@ -519,6 +604,7 @@ export function normalizeSettings(raw: unknown): IdentityTaxInquirySettings {
     openAt,
     closeAt,
     instructions: typeof data.instructions === "string" ? data.instructions.slice(0, 20000) : "",
+    inquiryTargets: normalizeInquiryTargets(data.inquiryTargets),
     identityOptions:
       identityOptions.length > 0
         ? identityOptions
@@ -718,7 +804,8 @@ function parseSelectionFields(
 export function parseRecordInput(
   raw: unknown,
   settings: Pick<IdentityTaxInquirySettings, "identityOptions">,
-  mode: "draft" | "confirm"
+  mode: "draft" | "confirm",
+  options: { taxTarget?: boolean } = {}
 ): ParseRecordResult {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return { ok: false, message: "缺少確認內容" };
@@ -792,7 +879,8 @@ export function parseRecordInput(
 
   if (mode === "confirm") {
     if (selections.length === 0) return { ok: false, message: "請至少選擇一個註冊身分別" };
-    if (needsTaxInquiry(selections, settings)) {
+    // 只有在「本次查調對象」範圍內且身分別需要查調時，才要求填寫查調證號
+    if (options.taxTarget !== false && needsTaxInquiry(selections, settings)) {
       if (taxSubject === "both" && !(isCompleteParent(father) && isCompleteParent(mother))) {
         return {
           ok: false,
@@ -838,6 +926,8 @@ export interface StudentPagePayload {
   record: IdentityTaxInquiryRecord | null;
   period: string;
   windowState: IdentityWindowState;
+  /** 是否屬於本次查調對象 */
+  inquiryTarget?: boolean;
   student: { name: string; className: string };
 }
 
