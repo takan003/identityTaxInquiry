@@ -68,6 +68,23 @@ export const BENEFIT_TYPE_LABELS: Record<BenefitType, string> = {
   subsidy: "補助",
 };
 
+/** 優待性質摘要（減免／補助＋金額）；未設定時回「未提供」 */
+export function benefitSummaryOf(
+  option: Pick<IdentityOptionDef, "benefitType" | "benefitAmount">
+): string {
+  const typeLabel = option.benefitType ? BENEFIT_TYPE_LABELS[option.benefitType] : "";
+  const amount =
+    typeof option.benefitAmount === "number" &&
+    Number.isInteger(option.benefitAmount) &&
+    option.benefitAmount > 0
+      ? `新臺幣 ${option.benefitAmount.toLocaleString("zh-TW")} 元`
+      : "";
+  if (typeLabel && amount) return `${typeLabel}（${amount}）`;
+  if (typeLabel) return typeLabel;
+  if (amount) return amount;
+  return "未提供";
+}
+
 /** 學生勾選結果（存 label 快照，改名後舊資料仍可讀） */
 export interface IdentitySelection {
   optionId: string;

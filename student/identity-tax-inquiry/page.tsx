@@ -19,6 +19,7 @@ import {
   PERSONAL_DATA_CONSENT_VERSION,
   TAX_INQUIRY_STATUS_LABELS,
   TAX_SUBJECT_LABELS,
+  benefitSummaryOf,
   enabledIdentityOptions,
   fieldOptionName,
   formatDateTime,
@@ -353,8 +354,9 @@ export default function IdentityTaxInquiryStudentPage() {
             return (
               <div
                 key={option.id}
-                className="border-themed flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md border px-3 py-2"
+                className="border-themed rounded-md border px-3 py-2"
               >
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                 <label className="text-t1 flex shrink-0 items-center gap-2 text-sm">
                   <input
                     type="checkbox"
@@ -367,6 +369,38 @@ export default function IdentityTaxInquiryStudentPage() {
                     <span className="text-warning text-xs">（需查調財稅資料）</span>
                   )}
                 </label>
+                <details className="min-w-0">
+                  <summary
+                    className="text-t3 inline-flex cursor-pointer list-none items-center rounded p-1"
+                    aria-label={`${option.label}的優待性質與項目說明`}
+                    title="點擊查看優待性質與項目說明"
+                  >
+                    <svg
+                      viewBox="0 0 24 24"
+                      className="h-4 w-4 shrink-0"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <circle cx="12" cy="12" r="9" />
+                      <path d="M9.6 9.4a2.5 2.5 0 1 1 4.1 2c-.9.7-1.7 1.2-1.7 2.3" />
+                      <circle cx="12" cy="17" r="0.9" fill="currentColor" stroke="none" />
+                    </svg>
+                  </summary>
+                  <div className="border-themed bg-surface text-t2 mt-1 space-y-1 rounded-md border p-2 text-xs">
+                    <p>
+                      <span className="text-t3">優待性質：</span>
+                      {benefitSummaryOf(option)}
+                    </p>
+                    <p>
+                      <span className="text-t3">項目說明：</span>
+                      {option.benefitNote?.trim() || "未提供"}
+                    </p>
+                  </div>
+                </details>
                 {checked &&
                   option.fields.map((field) => {
                     const values = selection?.values[field.id] ?? [];
@@ -460,6 +494,7 @@ export default function IdentityTaxInquiryStudentPage() {
                       </label>
                     );
                   })}
+                </div>
               </div>
             );
           })}

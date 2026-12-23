@@ -14,7 +14,7 @@
   "author": {
     "author": "takan003",
     "authorUrl": "https://github.com/takan003",
-    "version": "0.1.38",
+    "version": "0.1.39",
     "releasedAt": "2026-12-23"
   },
   "provides": { "student": true, "parent": true, "staff": true, "admin": true },
@@ -66,6 +66,13 @@
   ],
   "hooks": [],
   "changelog": [
+    {
+      "version": "0.1.39",
+      "releasedAt": "2026-12-23",
+      "notes": [
+        "學生端「註冊身分別」每個選項旁新增 ? 圖示（SVG），點擊可展開／收合該身分別的優待性質（減免／補助與金額）及項目說明。"
+      ]
+    },
     {
       "version": "0.1.38",
       "releasedAt": "2026-12-23",

@@ -173,6 +173,17 @@ test("students outside the inquiry target are not required to provide tax ID num
   assert.equal(parseRecordInput(noIds, settings, "confirm", { taxTarget: false }).ok, true);
 });
 
+test("benefit summary formats type, amount and fallback", () => {
+  assert.equal(
+    types.benefitSummaryOf({ benefitType: "subsidy", benefitAmount: 16000 }),
+    "補助（新臺幣 16,000 元）"
+  );
+  assert.equal(types.benefitSummaryOf({ benefitType: "reduction", benefitAmount: null }), "減免");
+  assert.equal(types.benefitSummaryOf({ benefitType: "", benefitAmount: 500 }), "新臺幣 500 元");
+  assert.equal(types.benefitSummaryOf({ benefitType: "", benefitAmount: null }), "未提供");
+  assert.equal(types.benefitSummaryOf({ benefitType: "subsidy", benefitAmount: 0 }), "補助");
+});
+
 test("inquiry batch names normalize and default names increment", () => {
   assert.equal(types.normalizeBatchName("  第1次查調  "), "第1次查調");
   assert.equal(types.normalizeBatchName("x".repeat(types.BATCH_NAME_MAX + 10)).length, types.BATCH_NAME_MAX);
