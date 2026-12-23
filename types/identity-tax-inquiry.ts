@@ -3,6 +3,7 @@
 export const IDENTITY_TAX_INQUIRY_VALUE = "identityTaxInquiry";
 export const SETTINGS_COLLECTION = "identityTaxInquirySettings";
 export const RECORDS_COLLECTION = "identityTaxInquiryRecords";
+export const BATCHES_COLLECTION = "identityTaxInquiryBatches";
 export const SETTINGS_DOC_ID = "default";
 export const PERSONAL_DATA_CONSENT_VERSION = "2026-11-02";
 
@@ -301,6 +302,49 @@ export interface InquiryTargetStudent {
   grade: string;
   classCode: string;
   className: string;
+}
+
+export const BATCH_NAME_MAX = 60;
+
+export type InquiryBatchStatus = "active" | "archived";
+
+export const INQUIRY_BATCH_STATUS_LABELS: Record<InquiryBatchStatus, string> = {
+  active: "進行中",
+  archived: "已封存",
+};
+
+/** 每次發起查調的獨立條目（後續批次名冊／歸檔以 id 關聯） */
+export interface IdentityTaxInquiryBatch {
+  id: string;
+  name: string;
+  period: string;
+  status: InquiryBatchStatus;
+  /** 本次查調對象（發起時快照，可於條目展開後編輯） */
+  inquiryTargets: InquiryTargetConfig;
+  /** 學生確認開放時間（epoch ms）；null＝未設定 */
+  openAt: number | null;
+  /** 學生確認截止時間（epoch ms）；null＝未設定 */
+  closeAt: number | null;
+  /** 實施說明（純文字） */
+  instructions: string;
+  createdAt: number;
+  createdBy: string;
+  createdByName: string;
+  updatedAt: number;
+  updatedBy: string;
+  updatedByName: string;
+  archivedAt: number | null;
+  archivedBy: string;
+  archivedByName: string;
+}
+
+export function normalizeBatchName(value: unknown): string {
+  return cleanString(value, BATCH_NAME_MAX);
+}
+
+export function defaultBatchName(period: string, existingCount: number): string {
+  const prefix = period ? `${period} ` : "";
+  return `${prefix}第${Math.max(0, existingCount) + 1}次查調`;
 }
 
 export interface IdentityTaxInquirySettings {

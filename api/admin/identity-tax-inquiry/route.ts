@@ -6,16 +6,27 @@ import { requireModulePermission, toAuthResponse } from "@/lib/dal";
 import { getCurrentPeriod } from "@/lib/settings-server";
 import { normalizeRichHtmlField } from "../../../lib/rich-text";
 import {
+  archiveInquiryBatch,
   buildInquiryCsv,
   buildInquiryRows,
+  buildProgressRows,
+  countProgressRows,
+  createInquiryBatch,
+  deleteInquiryBatch,
+  getInquiryBatch,
   getSettings,
+  listInquiryBatches,
   loadInquiryTargetOptions,
   loadTargetStudents,
+  normalizeProgressScope,
   saveSettings,
   statsOf,
+  updateInquiryBatch,
 } from "../../../lib/identity-tax-inquiry";
 import {
   IDENTITY_TAX_INQUIRY_VALUE,
+  normalizeBatchName,
+  normalizeInquiryTargets,
   normalizeSettings,
   periodLabelOf,
   windowStateOf,
@@ -62,6 +73,11 @@ export async function GET(request: NextRequest) {
     const classCode = request.nextUrl.searchParams.get("classCode")?.trim() || undefined;
     const format = request.nextUrl.searchParams.get("format");
     const mode = request.nextUrl.searchParams.get("mode");
+    const batchId = request.nextUrl.searchParams.get("batch")?.trim() ?? "";
+    const scopeRaw = request.nextUrl.searchParams.get("scope");
+    const progressScope = normalizeProgressScope(scopeRaw);
+    const canViewProgress =
+      can(permission, "viewRecords") || can(permission, "taxInquiry") || can(permission, "configure");
 
     if (mode === "target-options" || mode === "target-students") {
       if (
@@ -100,12 +116,85 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ success: true, scope, students }, { headers: noStore });
     }
 
+    if (mode === "progress-count" || mode === "progress") {
+      if (!canViewProgress) {
+        return NextResponse.json(
+          { success: false, message: "你沒有查看查調進度的權限" },
+          { status: 403, headers: noStore }
+        );
+      }
+      if (!batchId) {
+        return NextResponse.json(
+          { success: false, message: "缺少查調條目編號" },
+          { status: 400, headers: noStore }
+        );
+      }
+      if (!progressScope) {
+        return NextResponse.json(
+          { success: false, message: "請提供有效的檢視範圍" },
+          { status: 400, headers: noStore }
+        );
+      }
+      const batch = await getInquiryBatch(batchId);
+      if (!batch) {
+        return NextResponse.json(
+          { success: false, message: "查無此查調條目" },
+          { status: 404, headers: noStore }
+        );
+      }
+      if (mode === "progress-count") {
+        const count = await countProgressRows(periodInfo, progressScope);
+        return NextResponse.json(
+          { success: true, batch, count, period, scope: progressScope },
+          { headers: noStore }
+        );
+      }
+      const rows = await buildProgressRows({ period: periodInfo, scope: progressScope });
+      return NextResponse.json(
+        {
+          success: true,
+          batch,
+          period,
+          scope: progressScope,
+          rows,
+          stats: statsOf(rows),
+          windowState: windowStateOf(batch),
+        },
+        { headers: noStore }
+      );
+    }
+
     if (format === "csv") {
       if (!can(permission, "export")) {
         return NextResponse.json(
           { success: false, message: "你沒有匯出查調名冊的權限" },
           { status: 403, headers: noStore }
         );
+      }
+      if (batchId) {
+        if (!progressScope) {
+          return NextResponse.json(
+            { success: false, message: "請提供有效的檢視範圍" },
+            { status: 400, headers: noStore }
+          );
+        }
+        const batch = await getInquiryBatch(batchId);
+        if (!batch) {
+          return NextResponse.json(
+            { success: false, message: "查無此查調條目" },
+            { status: 404, headers: noStore }
+          );
+        }
+        const rows = await buildProgressRows({ period: periodInfo, scope: progressScope });
+        const csv = buildInquiryCsv(rows, true);
+        const filename = `註冊身分與財稅查調_${period}_${batch.name}_${progressScope.replace(":", "_")}.csv`;
+        return new NextResponse(`\uFEFF${csv}`, {
+          headers: {
+            "Content-Type": "text/csv; charset=utf-8",
+            "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`,
+            "Cache-Control": "no-store",
+          },
+        });
       }
       const rows = await buildInquiryRows({ period: periodInfo, classCode });
       const csv = buildInquiryCsv(rows, true);
@@ -142,6 +231,7 @@ export async function GET(request: NextRequest) {
     }
 
     const rows = await buildInquiryRows({ period: periodInfo });
+    const batches = await listInquiryBatches();
     return NextResponse.json(
       {
         success: true,
@@ -149,6 +239,7 @@ export async function GET(request: NextRequest) {
         period,
         windowState: windowStateOf(settings),
         stats: statsOf(rows),
+        batches,
       },
       { headers: noStore }
     );
@@ -186,6 +277,173 @@ export async function POST(request: NextRequest) {
     if (!body) {
       return NextResponse.json(
         { success: false, message: "缺少設定內容" },
+        { status: 400, headers: noStore }
+      );
+    }
+
+    const actorName = session.displayName || session.account || "";
+    const action = typeof body.action === "string" ? body.action : "";
+    if (action.startsWith("batch:")) {
+      const id = typeof body.id === "string" ? body.id.trim() : "";
+      if (action === "batch:create") {
+        const periodInfo = await getCurrentPeriod();
+        const settings = await getSettings();
+        const result = await createInquiryBatch({
+          name: typeof body.name === "string" ? body.name : "",
+          period: periodLabelOf(periodInfo),
+          settings,
+          actorUid: session.uid,
+          actorName,
+        });
+        if (!result.ok) {
+          return NextResponse.json(
+            { success: false, message: result.message },
+            { status: result.status, headers: noStore }
+          );
+        }
+        await logActivity({
+          userId: session.uid,
+          role: session.role,
+          action: "identity_tax_inquiry_batch_created",
+          ip: getClientIp(request),
+          details: `發起查調「${result.batch.name}」`,
+        });
+        return NextResponse.json(
+          { success: true, batch: result.batch, message: "已發起查調" },
+          { headers: noStore }
+        );
+      }
+      if (!id) {
+        return NextResponse.json(
+          { success: false, message: "缺少查調條目編號" },
+          { status: 400, headers: noStore }
+        );
+      }
+      if (action === "batch:update") {
+        const nameProvided = typeof body.name === "string";
+        if (nameProvided && !normalizeBatchName(body.name)) {
+          return NextResponse.json(
+            { success: false, message: "請輸入查調名稱" },
+            { status: 400, headers: noStore }
+          );
+        }
+        let fields:
+          | {
+              inquiryTargets: ReturnType<typeof normalizeInquiryTargets>;
+              openAt: number | null;
+              closeAt: number | null;
+              instructions: string;
+            }
+          | undefined;
+        if (
+          body.inquiryTargets !== undefined ||
+          body.openAt !== undefined ||
+          body.closeAt !== undefined ||
+          body.instructions !== undefined
+        ) {
+          const openAt = typeof body.openAt === "number" && body.openAt > 0 ? body.openAt : null;
+          const closeAt =
+            typeof body.closeAt === "number" && body.closeAt > 0 ? body.closeAt : null;
+          if (openAt !== null && closeAt !== null && closeAt <= openAt) {
+            return NextResponse.json(
+              { success: false, message: "確認截止時間必須晚於開放時間" },
+              { status: 400, headers: noStore }
+            );
+          }
+          const inquiryTargets = normalizeInquiryTargets(body.inquiryTargets);
+          if (
+            !inquiryTargets.allSchool &&
+            inquiryTargets.grades.length === 0 &&
+            inquiryTargets.classes.length === 0 &&
+            inquiryTargets.students.length === 0
+          ) {
+            return NextResponse.json(
+              {
+                success: false,
+                message: "請至少選擇一個查調對象（年級、班級或學生），或勾選「全校」",
+              },
+              { status: 400, headers: noStore }
+            );
+          }
+          fields = {
+            inquiryTargets,
+            openAt,
+            closeAt,
+            instructions: normalizeRichHtmlField(body.instructions, 20000),
+          };
+        }
+        const result = await updateInquiryBatch({
+          id,
+          ...(nameProvided ? { name: body.name as string } : {}),
+          ...(fields ?? {}),
+          actorUid: session.uid,
+          actorName,
+        });
+        if (!result.ok) {
+          return NextResponse.json(
+            { success: false, message: result.message },
+            { status: result.status, headers: noStore }
+          );
+        }
+        await logActivity({
+          userId: session.uid,
+          role: session.role,
+          action: "identity_tax_inquiry_batch_updated",
+          ip: getClientIp(request),
+          details: `更新查調條目「${result.batch.name}」`,
+        });
+        return NextResponse.json(
+          { success: true, batch: result.batch, message: "已更新查調" },
+          { headers: noStore }
+        );
+      }
+      if (action === "batch:archive") {
+        const result = await archiveInquiryBatch({
+          id,
+          actorUid: session.uid,
+          actorName,
+        });
+        if (!result.ok) {
+          return NextResponse.json(
+            { success: false, message: result.message },
+            { status: result.status, headers: noStore }
+          );
+        }
+        await logActivity({
+          userId: session.uid,
+          role: session.role,
+          action: "identity_tax_inquiry_batch_archived",
+          ip: getClientIp(request),
+          details: `封存查調「${result.batch.name}」`,
+        });
+        return NextResponse.json(
+          { success: true, batch: result.batch, message: "已封存查調" },
+          { headers: noStore }
+        );
+      }
+      if (action === "batch:delete") {
+        const existing = (await listInquiryBatches()).find((item) => item.id === id);
+        const result = await deleteInquiryBatch(id);
+        if (!result.ok) {
+          return NextResponse.json(
+            { success: false, message: result.message },
+            { status: result.status, headers: noStore }
+          );
+        }
+        await logActivity({
+          userId: session.uid,
+          role: session.role,
+          action: "identity_tax_inquiry_batch_deleted",
+          ip: getClientIp(request),
+          details: `刪除查調「${existing?.name ?? id}」`,
+        });
+        return NextResponse.json(
+          { success: true, message: "已刪除查調" },
+          { headers: noStore }
+        );
+      }
+      return NextResponse.json(
+        { success: false, message: "不支援的查調動作" },
         { status: 400, headers: noStore }
       );
     }

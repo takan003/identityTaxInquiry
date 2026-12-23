@@ -14,7 +14,7 @@
   "author": {
     "author": "takan003",
     "authorUrl": "https://github.com/takan003",
-    "version": "0.1.34",
+    "version": "0.1.35",
     "releasedAt": "2026-12-23"
   },
   "provides": { "student": true, "parent": true, "staff": true, "admin": true },
@@ -26,6 +26,7 @@
   ],
   "routes": [
     { "kind": "page", "path": "/admin/identity-tax-inquiry" },
+    { "kind": "page", "path": "/admin/identity-tax-inquiry/progress" },
     { "kind": "api", "path": "/api/admin/identity-tax-inquiry" },
     { "kind": "page", "path": "/student/identity-tax-inquiry" },
     { "kind": "api", "path": "/api/student/identity-tax-inquiry" },
@@ -51,15 +52,29 @@
     "identity_tax_inquiry_settings_updated",
     "identity_tax_inquiry_record_saved",
     "identity_tax_inquiry_record_confirmed",
-    "identity_tax_inquiry_tax_updated"
+    "identity_tax_inquiry_tax_updated",
+    "identity_tax_inquiry_batch_created",
+    "identity_tax_inquiry_batch_updated",
+    "identity_tax_inquiry_batch_archived",
+    "identity_tax_inquiry_batch_deleted"
   ],
   "dataCollections": [
     "identityTaxInquirySettings",
     "identityTaxInquiryRecords",
+    "identityTaxInquiryBatches",
     "rosterStudents"
   ],
   "hooks": [],
   "changelog": [
+    {
+      "version": "0.1.35",
+      "releasedAt": "2026-12-23",
+      "notes": [
+        "修正管理頁標題字級：改用主程式標準 text-base，避免打包後字級異常放大。",
+        "管理頁「本次查調」與「管理舊查調」卡片暫停顯示，改為「發起查調」按鈕與查調條目列表；條目可向下展開編輯本次查調對象、確認開放／截止時間與實施說明，並可刪除、封存。",
+        "新增「查調進度」頁：可依全校／年級／班級檢視確認進度、確認名冊與匯出 CSV；名冊列表遵循省流模式，先顯示 count 摘要，按下顯示列表才載入。"
+      ]
+    },
     {
       "version": "0.1.34",
       "releasedAt": "2026-12-23",

@@ -1,19 +1,19 @@
 # 註冊身分與財稅查調模組（identityTaxInquiry）
 
-> 狀態：0.1.34（可在主程式掛載測試）
+> 狀態：0.1.35（可在主程式掛載測試）
 > 宿主要求：`campus-toolkit` ≥ 0.558（使用 `requireModulePermission` 子權限閘門）
 
 ## 功能
 
 1. **學生端**：每學期於學校開放期間確認註冊身分別（原住民、低收入戶、中低收入戶、身心障礙等，選項由管理端設定）；需要財稅查調時，依查調對象填寫父、母、本人或監護人的身分證字號，不收集查調對象姓名；每次送出確認都須重新閱讀並勾選個人資料授權，可先存草稿（不需同意），截止前可修改，截止後唯讀。
 1. **教職員端**：兼導師查看本班確認進度與名冊；具「財稅查調」權限者可跨班，具「查看名冊」權限者可查指定班級；可更新查調狀態（待查調／已查調／免查調）與備註。
-1. **管理端**：設定啟用開關、本次查調對象（全校／年級／班級／個別學生）、確認開放起訖、身分別選項、需查調身分別、是否必填父母身分證字號與實施說明；查看全校統計與名冊，匯出查調名冊 CSV。管理頁分為「管理規則」「本次查調」「管理舊查調」三張卡片；非本次查調對象仍可確認註冊身分，但不列入財稅查調。
+1. **管理端**：設定啟用開關、本次查調對象（全校／年級／班級／個別學生）、確認開放起訖、身分別選項、需查調身分別、是否必填父母身分證字號與實施說明；查看全校統計與名冊，匯出查調名冊 CSV。管理頁目前顯示「管理規則」卡片，以及「發起查調」按鈕與每次發起查調的條目列表（可編輯、刪除、封存）；發起時會快照當下管理規則的查調對象、確認起訖與實施說明，按下「編輯」可向下展開編輯這些內容；每筆條目旁另有「查調進度」頁，可依全校／年級／班級檢視確認進度與名冊並匯出 CSV，名冊列表在省流模式下先顯示人數摘要，按下顯示列表才載入。原本的「本次查調」「管理舊查調」兩張卡片暫停顯示。非本次查調對象仍可確認註冊身分，但不列入財稅查調。
 1. **家長端**：唯讀查看綁定子女的註冊身分確認結果與查調狀態；父母身分證字號一律遮蔽。
 
 ## 開發者
 
 1. 作者：takan003（<https://github.com/takan003>）
-1. 版本：0.1.34（2026-12-23）
+1. 版本：0.1.35（2026-12-23）
 1. 授權：MIT
 
 ## 安裝後設定
@@ -27,6 +27,7 @@
 
 1. `identityTaxInquirySettings`：模組設定（單文件 `default`）。
 1. `identityTaxInquiryRecords`：學生每學期確認紀錄（doc id＝`{學年學期}_{uid}`）。
+1. `identityTaxInquiryBatches`：每次發起查調的條目（名稱、學期、狀態、查調對象、確認起訖、實施說明、建立／更新／封存資訊）。
 1. `rosterStudents`：唯讀查詢當期名冊（家長子女對應、班級名冊）。
 
 ## 複合索引（`firestoreIndexes`）
@@ -42,7 +43,9 @@
 ## 稽核動作
 
 `identity_tax_inquiry_settings_updated`／`identity_tax_inquiry_record_saved`／
-`identity_tax_inquiry_record_confirmed`／`identity_tax_inquiry_tax_updated`。
+`identity_tax_inquiry_record_confirmed`／`identity_tax_inquiry_tax_updated`／
+`identity_tax_inquiry_batch_created`／`identity_tax_inquiry_batch_updated`／
+`identity_tax_inquiry_batch_archived`／`identity_tax_inquiry_batch_deleted`。
 
 ## 本機開發
 

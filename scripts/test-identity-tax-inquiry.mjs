@@ -173,6 +173,142 @@ test("students outside the inquiry target are not required to provide tax ID num
   assert.equal(parseRecordInput(noIds, settings, "confirm", { taxTarget: false }).ok, true);
 });
 
+test("inquiry batch names normalize and default names increment", () => {
+  assert.equal(types.normalizeBatchName("  第1次查調  "), "第1次查調");
+  assert.equal(types.normalizeBatchName("x".repeat(types.BATCH_NAME_MAX + 10)).length, types.BATCH_NAME_MAX);
+  assert.equal(types.normalizeBatchName(123), "");
+  assert.equal(types.defaultBatchName("115-1", 0), "115-1 第1次查調");
+  assert.equal(types.defaultBatchName("", 2), "第3次查調");
+});
+
+function batchFixture() {
+  const docs = new Map();
+  const collection = {
+    doc: (id) => ({
+      get: async () => ({ id, exists: docs.has(id), data: () => docs.get(id) }),
+      set: async (value) => {
+        docs.set(id, JSON.parse(JSON.stringify(value)));
+      },
+      delete: async () => {
+        docs.delete(id);
+      },
+    }),
+    get: async () => ({
+      docs: [...docs.entries()].map(([id, value]) => ({ id, data: () => value })),
+    }),
+  };
+  const dbStub = { collection: () => collection };
+  const lib = loadTs(path.join("lib", "identity-tax-inquiry.ts"), {
+    "server-only": {},
+    "@/lib/firebase-admin": { getAdminDb: () => dbStub },
+    "@/lib/module-db": { scopedDb: () => dbStub },
+    "@/lib/module-host-data": { getSchoolClassesSetting: async () => ({ grades: [] }) },
+    "@/lib/settings-server": {},
+    "@/lib/roster": {},
+    "@/lib/read-cache": { cachedRead: async (_key, _ttl, loader) => loader(), invalidateReadCache: () => {} },
+    "@/types/roster": {},
+    "../types/identity-tax-inquiry": types,
+  });
+  return { lib, docs };
+}
+
+test("inquiry batches can be created, edited, archived and deleted", async () => {
+  const { lib, docs } = batchFixture();
+  const batchSettings = {
+    inquiryTargets: { allSchool: false, grades: ["1"], classes: [], students: ["uid-a"], studentLabels: { "uid-a": "101 1號 王小明" } },
+    openAt: now - 1000,
+    closeAt: now + 10000,
+    instructions: "1. 測試說明",
+  };
+  const empty = await lib.createInquiryBatch({
+    name: "   ",
+    period: "115-1",
+    settings: batchSettings,
+    actorUid: "u1",
+    actorName: "王主任",
+    now,
+  });
+  assert.equal(empty.ok, false);
+  assert.equal(empty.status, 400);
+  assert.equal(docs.size, 0);
+
+  const created = await lib.createInquiryBatch({
+    name: "  第1次查調  ",
+    period: "115-1",
+    settings: batchSettings,
+    actorUid: "u1",
+    actorName: "王主任",
+    now,
+  });
+  assert.equal(created.ok, true);
+  assert.equal(created.batch.name, "第1次查調");
+  assert.equal(created.batch.status, "active");
+  assert.deepEqual(created.batch.inquiryTargets, batchSettings.inquiryTargets);
+  assert.equal(created.batch.openAt, batchSettings.openAt);
+  assert.equal(created.batch.closeAt, batchSettings.closeAt);
+  assert.equal(created.batch.instructions, batchSettings.instructions);
+  assert.equal((await lib.listInquiryBatches()).length, 1);
+
+  const updated = await lib.updateInquiryBatch({
+    id: created.batch.id,
+    name: "補件查調",
+    actorUid: "u2",
+    actorName: "李組長",
+    now: now + 1000,
+  });
+  assert.equal(updated.ok, true);
+  assert.equal(updated.batch.name, "補件查調");
+  assert.equal(updated.batch.createdByName, "王主任");
+  assert.equal(updated.batch.updatedByName, "李組長");
+  assert.equal(updated.batch.updatedAt, now + 1000);
+
+  const updatedFields = await lib.updateInquiryBatch({
+    id: created.batch.id,
+    inquiryTargets: { allSchool: true, grades: [], classes: [], students: [], studentLabels: {} },
+    openAt: null,
+    closeAt: now + 20000,
+    instructions: "2. 修改後說明",
+    actorUid: "u2",
+    actorName: "李組長",
+    now: now + 1500,
+  });
+  assert.equal(updatedFields.ok, true);
+  assert.equal(updatedFields.batch.name, "補件查調");
+  assert.equal(updatedFields.batch.inquiryTargets.allSchool, true);
+  assert.equal(updatedFields.batch.openAt, null);
+  assert.equal(updatedFields.batch.closeAt, now + 20000);
+  assert.equal(updatedFields.batch.instructions, "2. 修改後說明");
+  assert.equal((await lib.listInquiryBatches())[0].instructions, "2. 修改後說明");
+
+  const archived = await lib.archiveInquiryBatch({
+    id: created.batch.id,
+    actorUid: "u2",
+    actorName: "李組長",
+    now: now + 2000,
+  });
+  assert.equal(archived.ok, true);
+  assert.equal(archived.batch.status, "archived");
+  assert.equal(archived.batch.archivedAt, now + 2000);
+  assert.equal(archived.batch.archivedByName, "李組長");
+
+  const deleted = await lib.deleteInquiryBatch(created.batch.id);
+  assert.equal(deleted.ok, true);
+  assert.equal((await lib.listInquiryBatches()).length, 0);
+  assert.equal((await lib.deleteInquiryBatch(created.batch.id)).status, 404);
+});
+
+test("progress scope accepts all, grade and class and rejects malformed scopes", () => {
+  const { lib } = batchFixture();
+  assert.equal(lib.normalizeProgressScope(""), "all");
+  assert.equal(lib.normalizeProgressScope("all"), "all");
+  assert.equal(lib.normalizeProgressScope("grade:1"), "grade:1");
+  assert.equal(lib.normalizeProgressScope("  class:101  "), "class:101");
+  assert.equal(lib.normalizeProgressScope("school"), null);
+  assert.equal(lib.normalizeProgressScope("grade:"), null);
+  assert.equal(lib.normalizeProgressScope("class:a/b"), null);
+  assert.equal(lib.normalizeProgressScope("class:a b"), null);
+});
+
 function storageFixture() {
   const docs = new Map();
   const writes = [];

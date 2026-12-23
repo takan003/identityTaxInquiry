@@ -4,18 +4,24 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Toast, { type ToastMessage } from "@/components/Toast";
 import DisclosureArrow from "@/components/DisclosureArrow";
 import { RichTextEditor } from "../../components/rich-text-editor";
+import InquiryTargetEditor from "../../components/inquiry-target-editor";
 import {
+  BATCH_NAME_MAX,
   CONFIRMATION_STATUS_LABELS,
   IDENTITY_WINDOW_LABELS,
+  INQUIRY_BATCH_STATUS_LABELS,
   TAX_INQUIRY_STATUS_LABELS,
+  defaultBatchName,
   formatDateTime,
   fromDateTimeLocal,
   makeId,
   summarizeSelections,
   toDateTimeLocal,
+  windowStateOf,
   type IdentityFieldDef,
   type IdentityFieldOption,
   type IdentityOptionDef,
+  type IdentityTaxInquiryBatch,
   type IdentityTaxInquirySettings,
   type IdentityWindowState,
   type InquiryRow,
@@ -66,12 +72,37 @@ function formOf(settings: IdentityTaxInquirySettings): SettingsForm {
 
 const PAGE_SIZE = 20;
 
+/** 原本的「本次查調／管理舊查調」卡片先暫停顯示，程式碼保留待後續整合 */
+const SHOW_LEGACY_INQUIRY_CARDS = false;
+
+interface BatchDialogState {
+  name: string;
+}
+
+interface BatchEditForm {
+  inquiryTargets: InquiryTargetConfig;
+  openAt: string;
+  closeAt: string;
+  instructions: string;
+}
+
+interface BatchConfirmState {
+  action: "archive" | "delete";
+  batch: IdentityTaxInquiryBatch;
+}
+
 export default function IdentityTaxInquiryAdminPage() {
   const [form, setForm] = useState<SettingsForm | null>(null);
   const [stats, setStats] = useState<InquiryStats>(EMPTY_STATS);
   const [period, setPeriod] = useState("");
   const [windowState, setWindowState] = useState<IdentityWindowState>("unset");
   const [rows, setRows] = useState<InquiryRow[] | null>(null);
+  const [batches, setBatches] = useState<IdentityTaxInquiryBatch[] | null>(null);
+  const [batchDialog, setBatchDialog] = useState<BatchDialogState | null>(null);
+  const [batchConfirm, setBatchConfirm] = useState<BatchConfirmState | null>(null);
+  const [batchSaving, setBatchSaving] = useState(false);
+  const [editBatchId, setEditBatchId] = useState<string | null>(null);
+  const [editForm, setEditForm] = useState<BatchEditForm | null>(null);
   const [classCode, setClassCode] = useState("");
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
@@ -97,6 +128,7 @@ export default function IdentityTaxInquiryAdminPage() {
       period?: string;
       windowState?: IdentityWindowState;
       rows?: InquiryRow[];
+      batches?: IdentityTaxInquiryBatch[];
     }) => {
       if (data.settings) setForm(formOf(data.settings));
       if (data.stats) setStats(data.stats);
@@ -106,6 +138,7 @@ export default function IdentityTaxInquiryAdminPage() {
         setRows(data.rows);
         setPage(1);
       }
+      if (Array.isArray(data.batches)) setBatches(data.batches);
     },
     []
   );
@@ -309,6 +342,136 @@ export default function IdentityTaxInquiryAdminPage() {
       setToast({ kind: "error", text: "儲存失敗" });
     } finally {
       setSaving(false);
+    }
+  };
+
+  const openCreateBatch = () => {
+    setBatchDialog({ name: defaultBatchName(period, batches?.length ?? 0) });
+  };
+
+  const openEditBatch = (batch: IdentityTaxInquiryBatch) => {
+    if (editBatchId === batch.id) return;
+    const targets = batch.inquiryTargets;
+    setEditBatchId(batch.id);
+    setEditForm({
+      inquiryTargets: {
+        allSchool: targets?.allSchool !== false,
+        grades: [...(targets?.grades ?? [])],
+        classes: [...(targets?.classes ?? [])],
+        students: [...(targets?.students ?? [])],
+        studentLabels: { ...(targets?.studentLabels ?? {}) },
+      },
+      openAt: toDateTimeLocal(batch.openAt),
+      closeAt: toDateTimeLocal(batch.closeAt),
+      instructions: batch.instructions ?? "",
+    });
+  };
+
+  const cancelBatchEdit = () => {
+    if (batchSaving) return;
+    setEditBatchId(null);
+    setEditForm(null);
+  };
+
+  const submitBatchDialog = async (name: string) => {
+    if (!batchDialog || batchSaving) return;
+    const trimmed = name.trim().slice(0, BATCH_NAME_MAX);
+    if (!trimmed) {
+      setToast({ kind: "error", text: "請輸入查調名稱" });
+      return;
+    }
+    setBatchSaving(true);
+    try {
+      const response = await fetch("/api/admin/identity-tax-inquiry", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "batch:create", name: trimmed }),
+      });
+      const data = await response.json();
+      if (!response.ok || !data.success) {
+        setToast({ kind: "error", text: data.message || "發起查調失敗" });
+        return;
+      }
+      const saved = data.batch as IdentityTaxInquiryBatch;
+      setBatches((prev) => [saved, ...(prev ?? [])]);
+      setBatchDialog(null);
+      setToast({ kind: "success", text: data.message || "已發起查調" });
+    } catch {
+      setToast({ kind: "error", text: "發起查調失敗" });
+    } finally {
+      setBatchSaving(false);
+    }
+  };
+
+  const saveBatchEdit = async () => {
+    if (!editBatchId || !editForm || batchSaving) return;
+    setBatchSaving(true);
+    try {
+      const response = await fetch("/api/admin/identity-tax-inquiry", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "batch:update",
+          id: editBatchId,
+          inquiryTargets: editForm.inquiryTargets,
+          openAt: fromDateTimeLocal(editForm.openAt),
+          closeAt: fromDateTimeLocal(editForm.closeAt),
+          instructions: editForm.instructions,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok || !data.success) {
+        setToast({ kind: "error", text: data.message || "儲存查調失敗" });
+        return;
+      }
+      const saved = data.batch as IdentityTaxInquiryBatch;
+      setBatches((prev) => (prev ?? []).map((item) => (item.id === saved.id ? saved : item)));
+      setEditBatchId(null);
+      setEditForm(null);
+      setToast({ kind: "success", text: data.message || "已儲存查調" });
+    } catch {
+      setToast({ kind: "error", text: "儲存查調失敗" });
+    } finally {
+      setBatchSaving(false);
+    }
+  };
+
+  const confirmBatchAction = async () => {
+    if (!batchConfirm || batchSaving) return;
+    setBatchSaving(true);
+    try {
+      const response = await fetch("/api/admin/identity-tax-inquiry", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: batchConfirm.action === "archive" ? "batch:archive" : "batch:delete",
+          id: batchConfirm.batch.id,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok || !data.success) {
+        setToast({ kind: "error", text: data.message || "更新查調條目失敗" });
+        return;
+      }
+      if (batchConfirm.action === "archive") {
+        const saved = data.batch as IdentityTaxInquiryBatch;
+        setBatches((prev) => (prev ?? []).map((item) => (item.id === saved.id ? saved : item)));
+      } else {
+        setBatches((prev) => (prev ?? []).filter((item) => item.id !== batchConfirm.batch.id));
+        if (editBatchId === batchConfirm.batch.id) {
+          setEditBatchId(null);
+          setEditForm(null);
+        }
+      }
+      setBatchConfirm(null);
+      setToast({
+        kind: "success",
+        text: data.message || (batchConfirm.action === "archive" ? "已封存查調" : "已刪除查調"),
+      });
+    } catch {
+      setToast({ kind: "error", text: "更新查調條目失敗" });
+    } finally {
+      setBatchSaving(false);
     }
   };
 
@@ -711,7 +874,7 @@ export default function IdentityTaxInquiryAdminPage() {
 
       <details className="border border-themed bg-card rounded-lg p-4">
         <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2">
-          <h2 className="text-warning flex items-center gap-2 text-[46px] font-bold">
+          <h2 className="text-warning flex items-center gap-2 text-base font-bold">
             <DisclosureArrow />
             管理規則
           </h2>
@@ -737,7 +900,7 @@ export default function IdentityTaxInquiryAdminPage() {
               onChange={(event) => setForm({ ...form, enabled: event.target.checked })}
             />
             <span>
-              <span className="text-t1 block text-[36px] font-bold">啟用本功能</span>
+              <span className="text-t1 block text-base font-bold">啟用本功能</span>
               <span className="text-t3 block text-xs">
                 關閉後學生／教職員／家長端只顯示維護說明，資料仍保留。
               </span>
@@ -746,7 +909,7 @@ export default function IdentityTaxInquiryAdminPage() {
 
           <div className="border-themed rounded-md border p-3">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-              <p className="text-t2 text-[36px] font-bold">本次查調對象</p>
+              <p className="text-t2 text-base font-bold">本次查調對象</p>
               <span className="text-t3 text-xs">
                 {form.inquiryTargets.allSchool
                   ? "全校"
@@ -966,7 +1129,7 @@ export default function IdentityTaxInquiryAdminPage() {
 
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="block">
-              <span className="text-t2 mb-1 block text-[36px] font-bold">確認開放時間</span>
+              <span className="text-t2 mb-1 block text-base font-bold">確認開放時間</span>
               <input
                 type="datetime-local"
                 className="input-theme w-full rounded px-3 py-2 text-sm"
@@ -975,7 +1138,7 @@ export default function IdentityTaxInquiryAdminPage() {
               />
             </label>
             <label className="block">
-              <span className="text-t2 mb-1 block text-[36px] font-bold">確認截止時間</span>
+              <span className="text-t2 mb-1 block text-base font-bold">確認截止時間</span>
               <input
                 type="datetime-local"
                 className="input-theme w-full rounded px-3 py-2 text-sm"
@@ -989,7 +1152,7 @@ export default function IdentityTaxInquiryAdminPage() {
           </p>
 
           <label className="block">
-            <span className="text-t2 mb-1 block text-[36px] font-bold">實施說明</span>
+            <span className="text-t2 mb-1 block text-base font-bold">實施說明</span>
             <RichTextEditor
               value={form.instructions}
               onChange={(value) => setForm({ ...form, instructions: value })}
@@ -1001,7 +1164,7 @@ export default function IdentityTaxInquiryAdminPage() {
 
           <div className="border-themed rounded-md border p-3">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-              <p className="text-t2 text-[36px] font-bold">身分別選項（依序顯示）</p>
+              <p className="text-t2 text-base font-bold">身分別選項（依序顯示）</p>
               <span className="text-t3 text-xs">共 {enabledOptions.length} 項</span>
             </div>
             <div className="space-y-2">
@@ -1047,7 +1210,7 @@ export default function IdentityTaxInquiryAdminPage() {
 
           <div className="border-themed mt-2 rounded-md border border-dashed p-3">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-              <p className="text-t2 text-[36px] font-bold">候選區</p>
+              <p className="text-t2 text-base font-bold">候選區</p>
               <span className="text-t3 text-xs">共 {disabledOptions.length} 項</span>
             </div>
             <p className="text-t3 mb-2 text-xs">
@@ -1063,9 +1226,11 @@ export default function IdentityTaxInquiryAdminPage() {
         </div>
       </details>
 
+      {SHOW_LEGACY_INQUIRY_CARDS && (
+        <>
       <details open className="border border-themed bg-card rounded-lg p-4">
         <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2">
-          <h2 className="text-t1 flex items-center gap-2 text-[46px] font-bold">
+          <h2 className="text-t1 flex items-center gap-2 text-base font-bold">
             <DisclosureArrow />
             本次查調
           </h2>
@@ -1073,7 +1238,7 @@ export default function IdentityTaxInquiryAdminPage() {
 
         <div className="mt-3 space-y-4">
       <section className="border border-themed bg-card rounded-lg p-4">
-        <h2 className="text-t1 mb-3 text-[27px] font-bold">確認進度</h2>
+        <h2 className="text-t1 mb-3 text-base font-bold">確認進度</h2>
         <div className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
           {[
             ["應確認", stats.total],
@@ -1094,7 +1259,7 @@ export default function IdentityTaxInquiryAdminPage() {
 
       <section className="border border-themed bg-card rounded-lg p-4">
         <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
-          <h2 className="text-t1 text-[27px] font-bold">確認名冊</h2>
+          <h2 className="text-t1 text-base font-bold">確認名冊</h2>
           <div className="flex flex-wrap items-end gap-2">
             <label className="text-sm">
               <span className="text-t2 mb-1 block text-xs">班級代碼（可留空＝全部）</span>
@@ -1194,7 +1359,7 @@ export default function IdentityTaxInquiryAdminPage() {
 
       <details className="border border-themed bg-card rounded-lg p-4">
         <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2">
-          <h2 className="text-t1 flex items-center gap-2 text-[46px] font-bold">
+          <h2 className="text-t1 flex items-center gap-2 text-base font-bold">
             <DisclosureArrow />
             管理舊查調
           </h2>
@@ -1203,6 +1368,344 @@ export default function IdentityTaxInquiryAdminPage() {
           <p className="text-t3 text-sm">目前尚無舊查調資料。</p>
         </div>
       </details>
+        </>
+      )}
+
+      <section className="border border-themed bg-card rounded-lg p-4">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            className="btn-primary rounded px-4 py-2 text-sm disabled:opacity-50"
+            onClick={openCreateBatch}
+            disabled={loading}
+          >
+            發起查調
+          </button>
+          <span className="text-t3 text-xs">
+            {batches
+              ? `共 ${batches.length} 筆（進行中 ${
+                  batches.filter((item) => item.status === "active").length
+                } 筆）`
+              : "載入中…"}
+          </span>
+        </div>
+        {!batches ? (
+          <p className="text-t3 text-sm">載入查調條目中…</p>
+        ) : batches.length === 0 ? (
+          <p className="text-t3 text-sm">尚未發起任何查調，請按「發起查調」建立第一筆。</p>
+        ) : (
+          <ul className="space-y-2">
+            {batches.map((batch) => (
+              <li key={batch.id} className="border-themed bg-surface rounded-md border">
+                <div className="flex flex-wrap items-start justify-between gap-3 p-3">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-t1 text-base font-bold break-words">{batch.name}</span>
+                      <span
+                        className={`rounded px-2 py-0.5 text-xs ${
+                          batch.status === "archived" ? "text-t3" : "text-success"
+                        }`}
+                      >
+                        {INQUIRY_BATCH_STATUS_LABELS[batch.status]}
+                      </span>
+                    </div>
+                    <p className="text-t3 mt-1 text-xs">
+                      {batch.period ? `${batch.period} 學期 · ` : ""}
+                      建立 {formatDateTime(batch.createdAt)}
+                      {batch.createdByName ? `（${batch.createdByName}）` : ""}
+                      {batch.status === "archived" && batch.archivedAt
+                        ? ` · 封存 ${formatDateTime(batch.archivedAt)}`
+                        : ""}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      className="btn-theme rounded px-3 py-1 text-xs"
+                      onClick={() => openEditBatch(batch)}
+                    >
+                      編輯
+                    </button>
+                    <a
+                      className="btn-theme rounded px-3 py-1 text-xs"
+                      href={`/admin/identity-tax-inquiry/progress?batch=${encodeURIComponent(batch.id)}`}
+                    >
+                      查調進度
+                    </a>
+                    {batch.status === "active" && (
+                      <button
+                        type="button"
+                        className="btn-theme rounded px-3 py-1 text-xs"
+                        onClick={() => setBatchConfirm({ action: "archive", batch })}
+                      >
+                        封存
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn-danger rounded px-3 py-1 text-xs"
+                      onClick={() => setBatchConfirm({ action: "delete", batch })}
+                    >
+                      刪除
+                    </button>
+                  </div>
+                </div>
+
+                {editBatchId === batch.id && editForm && (
+                  <div className="border-themed space-y-4 border-t px-3 pt-3 pb-3">
+                    <InquiryTargetEditor
+                      value={editForm.inquiryTargets}
+                      onChange={(inquiryTargets) =>
+                        setEditForm((prev) => (prev ? { ...prev, inquiryTargets } : prev))
+                      }
+                    />
+
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <label className="block">
+                        <span className="text-t2 mb-1 block text-sm font-bold">確認開放時間</span>
+                        <input
+                          type="datetime-local"
+                          className="input-theme w-full rounded px-3 py-2 text-sm"
+                          value={editForm.openAt}
+                          onChange={(event) =>
+                            setEditForm((prev) =>
+                              prev ? { ...prev, openAt: event.target.value } : prev
+                            )
+                          }
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="text-t2 mb-1 block text-sm font-bold">確認截止時間</span>
+                        <input
+                          type="datetime-local"
+                          className="input-theme w-full rounded px-3 py-2 text-sm"
+                          value={editForm.closeAt}
+                          onChange={(event) =>
+                            setEditForm((prev) =>
+                              prev ? { ...prev, closeAt: event.target.value } : prev
+                            )
+                          }
+                        />
+                      </label>
+                    </div>
+                    <p className="text-t3 text-xs">
+                      目前狀態：
+                      {
+                        IDENTITY_WINDOW_LABELS[
+                          windowStateOf({
+                            openAt: fromDateTimeLocal(editForm.openAt),
+                            closeAt: fromDateTimeLocal(editForm.closeAt),
+                          })
+                        ]
+                      }
+                      （未設定開放時間＝學生端唯讀）
+                    </p>
+
+                    <label className="block">
+                      <span className="text-t2 mb-1 block text-sm font-bold">實施說明</span>
+                      <RichTextEditor
+                        value={editForm.instructions}
+                        onChange={(instructions) =>
+                          setEditForm((prev) => (prev ? { ...prev, instructions } : prev))
+                        }
+                        maxLength={2000}
+                        placeholder="提供給學生與家長閱讀的說明"
+                        ariaLabel="實施說明"
+                      />
+                    </label>
+
+                    <div className="flex flex-wrap justify-end gap-2">
+                      <button
+                        type="button"
+                        className="btn-theme rounded px-4 py-2 text-sm disabled:opacity-50"
+                        onClick={cancelBatchEdit}
+                        disabled={batchSaving}
+                      >
+                        取消
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-primary rounded px-4 py-2 text-sm disabled:opacity-50"
+                        onClick={() => void saveBatchEdit()}
+                        disabled={batchSaving}
+                      >
+                        {batchSaving ? "儲存中…" : "儲存查調"}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {batchDialog && (
+        <BatchNameDialog
+          initialName={batchDialog.name}
+          saving={batchSaving}
+          onCancel={() => {
+            if (!batchSaving) setBatchDialog(null);
+          }}
+          onSubmit={(name) => void submitBatchDialog(name)}
+        />
+      )}
+      {batchConfirm && (
+        <BatchConfirmDialog
+          action={batchConfirm.action}
+          batchName={batchConfirm.batch.name}
+          saving={batchSaving}
+          onCancel={() => {
+            if (!batchSaving) setBatchConfirm(null);
+          }}
+          onConfirm={() => void confirmBatchAction()}
+        />
+      )}
     </div>
+  );
+}
+
+function BatchNameDialog({
+  initialName,
+  saving,
+  onCancel,
+  onSubmit,
+}: {
+  initialName: string;
+  saving: boolean;
+  onCancel: () => void;
+  onSubmit: (name: string) => void;
+}) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const [name, setName] = useState(initialName);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    dialog?.showModal();
+    return () => dialog?.close();
+  }, []);
+
+  return (
+    <dialog
+      ref={dialogRef}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="batch-name-dialog-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!saving) onCancel();
+      }}
+      className="border-themed bg-card text-t1 max-w-md overflow-y-auto rounded-lg border p-4 shadow-lg"
+      style={{ margin: "auto", width: "calc(100% - 2rem)" }}
+    >
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          onSubmit(name);
+        }}
+      >
+        <h2 id="batch-name-dialog-title" className="text-base font-bold">
+          發起查調
+        </h2>
+        <label className="mt-3 block text-sm">
+          <span className="text-t2 mb-1 block text-xs">查調名稱</span>
+          <input
+            className="input-theme w-full rounded px-3 py-2 text-sm"
+            value={name}
+            maxLength={BATCH_NAME_MAX}
+            onChange={(event) => setName(event.target.value)}
+            autoFocus
+            placeholder="例：115-1 第1次查調"
+          />
+        </label>
+        <p className="text-t3 mt-2 text-xs">最多 {BATCH_NAME_MAX} 字。</p>
+        <div className="mt-4 flex flex-wrap justify-end gap-2">
+          <button
+            type="button"
+            className="btn-theme rounded px-4 py-2 text-sm disabled:opacity-50"
+            onClick={onCancel}
+            disabled={saving}
+          >
+            取消
+          </button>
+          <button
+            type="submit"
+            className="btn-primary rounded px-4 py-2 text-sm disabled:opacity-50"
+            disabled={saving || !name.trim()}
+          >
+            {saving ? "建立中…" : "建立"}
+          </button>
+        </div>
+      </form>
+    </dialog>
+  );
+}
+
+function BatchConfirmDialog({
+  action,
+  batchName,
+  saving,
+  onCancel,
+  onConfirm,
+}: {
+  action: "archive" | "delete";
+  batchName: string;
+  saving: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    dialog?.showModal();
+    return () => dialog?.close();
+  }, []);
+
+  const archive = action === "archive";
+
+  return (
+    <dialog
+      ref={dialogRef}
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby="batch-confirm-dialog-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!saving) onCancel();
+      }}
+      className="border-themed bg-card text-t1 max-w-md overflow-y-auto rounded-lg border p-4 shadow-lg"
+      style={{ margin: "auto", width: "calc(100% - 2rem)" }}
+    >
+      <h2 id="batch-confirm-dialog-title" className="text-base font-bold">
+        {archive ? "封存查調" : "刪除查調"}
+      </h2>
+      <p className="text-t2 mt-2 text-sm">
+        確定要{archive ? "封存" : "刪除"}「{batchName}」嗎？
+      </p>
+      <p className="text-t3 mt-1 text-xs">
+        {archive
+          ? "封存後條目仍會保留在列表，只是標示為已封存。"
+          : "刪除後無法復原。"}
+      </p>
+      <div className="mt-4 flex flex-wrap justify-end gap-2">
+        <button
+          type="button"
+          className="btn-theme rounded px-4 py-2 text-sm disabled:opacity-50"
+          onClick={onCancel}
+          disabled={saving}
+        >
+          取消
+        </button>
+        <button
+          type="button"
+          className={archive ? "btn-primary rounded px-4 py-2 text-sm disabled:opacity-50" : "btn-danger rounded px-4 py-2 text-sm disabled:opacity-50"}
+          onClick={onConfirm}
+          disabled={saving}
+        >
+          {saving ? "處理中…" : archive ? "封存" : "刪除"}
+        </button>
+      </div>
+    </dialog>
   );
 }

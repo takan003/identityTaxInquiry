@@ -7,6 +7,8 @@ import { getSchoolClassesSetting } from "@/lib/module-host-data";
 import { cachedRead, invalidateReadCache } from "@/lib/read-cache";
 import { rosterCollection } from "@/types/roster";
 import {
+  BATCHES_COLLECTION,
+  BATCH_NAME_MAX,
   DEFAULT_IDENTITY_TAX_INQUIRY_SETTINGS,
   NOTE_MAX,
   PERSONAL_DATA_CONSENT_VERSION,
@@ -17,16 +19,22 @@ import {
   TAX_SUBJECT_LABELS,
   buildStats,
   formatDateTime,
+  makeId,
   maskIdNumber,
   needsTaxInquiry,
+  normalizeBatchName,
+  normalizeInquiryTargets,
   normalizeSettings,
   periodLabelOf,
   selectionsFromLabels,
   summarizeSelections,
   type IdentitySelection,
+  type IdentityTaxInquiryBatch,
   type IdentityTaxInquiryRecord,
   type IdentityTaxInquirySettings,
+  type InquiryBatchStatus,
   type InquiryRow,
+  type InquiryTargetConfig,
   type InquiryStats,
   type InquiryTargetOptions,
   type RecordInput,
@@ -47,6 +55,10 @@ function settingsRef() {
 
 function recordsRef() {
   return scopedDb("identityTaxInquiry").collection(RECORDS_COLLECTION);
+}
+
+function batchesRef() {
+  return scopedDb("identityTaxInquiry").collection(BATCHES_COLLECTION);
 }
 
 export function recordDocId(period: string, studentUid: string): string {
@@ -74,6 +86,165 @@ export async function saveSettings(
   await settingsRef().set(next, { merge: true });
   invalidateReadCache(CACHE_PREFIX);
   return next;
+}
+
+function readBatch(id: string, raw: Record<string, unknown>): IdentityTaxInquiryBatch {
+  const str = (value: unknown) => (typeof value === "string" ? value : "");
+  const epoch = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : 0);
+  const epochOrNull = (value: unknown) =>
+    typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
+  const status: InquiryBatchStatus = raw.status === "archived" ? "archived" : "active";
+  return {
+    id,
+    name: normalizeBatchName(raw.name) || "未命名查調",
+    period: str(raw.period),
+    status,
+    inquiryTargets: normalizeInquiryTargets(raw.inquiryTargets),
+    openAt: epochOrNull(raw.openAt),
+    closeAt: epochOrNull(raw.closeAt),
+    instructions: typeof raw.instructions === "string" ? raw.instructions.slice(0, 20000) : "",
+    createdAt: epoch(raw.createdAt),
+    createdBy: str(raw.createdBy),
+    createdByName: str(raw.createdByName),
+    updatedAt: epoch(raw.updatedAt),
+    updatedBy: str(raw.updatedBy),
+    updatedByName: str(raw.updatedByName),
+    archivedAt: epoch(raw.archivedAt) || null,
+    archivedBy: str(raw.archivedBy),
+    archivedByName: str(raw.archivedByName),
+  };
+}
+
+export type InquiryBatchResult =
+  | { ok: true; batch: IdentityTaxInquiryBatch }
+  | { ok: false; status: 400 | 404; message: string };
+
+/** 列出所有發起查調條目（含已封存；新到舊） */
+export async function listInquiryBatches(): Promise<IdentityTaxInquiryBatch[]> {
+  const snap = await batchesRef().get();
+  return snap.docs
+    .map((doc) => readBatch(doc.id, (doc.data() || {}) as Record<string, unknown>))
+    .sort((a, b) => b.createdAt - a.createdAt || b.updatedAt - a.updatedAt);
+}
+
+export async function getInquiryBatch(id: string): Promise<IdentityTaxInquiryBatch | null> {
+  const text = typeof id === "string" ? id.trim() : "";
+  if (!text) return null;
+  const snap = await batchesRef().doc(text).get();
+  if (!snap.exists) return null;
+  return readBatch(snap.id, (snap.data() || {}) as Record<string, unknown>);
+}
+
+export async function createInquiryBatch(input: {
+  name: string;
+  period: string;
+  settings: Pick<IdentityTaxInquirySettings, "inquiryTargets" | "openAt" | "closeAt" | "instructions">;
+  actorUid: string;
+  actorName: string;
+  now?: number;
+}): Promise<InquiryBatchResult> {
+  const name = normalizeBatchName(input.name);
+  if (!name) return { ok: false, status: 400, message: "請輸入查調名稱" };
+  if (name.length > BATCH_NAME_MAX) {
+    return { ok: false, status: 400, message: `查調名稱最多 ${BATCH_NAME_MAX} 字` };
+  }
+  const now = input.now ?? Date.now();
+  const batch: IdentityTaxInquiryBatch = {
+    id: makeId("batch"),
+    name,
+    period: input.period,
+    status: "active",
+    inquiryTargets: normalizeInquiryTargets(input.settings.inquiryTargets),
+    openAt: input.settings.openAt,
+    closeAt: input.settings.closeAt,
+    instructions: input.settings.instructions.slice(0, 20000),
+    createdAt: now,
+    createdBy: input.actorUid,
+    createdByName: input.actorName,
+    updatedAt: now,
+    updatedBy: input.actorUid,
+    updatedByName: input.actorName,
+    archivedAt: null,
+    archivedBy: "",
+    archivedByName: "",
+  };
+  await batchesRef().doc(batch.id).set(batch);
+  return { ok: true, batch };
+}
+
+export async function updateInquiryBatch(input: {
+  id: string;
+  name?: string;
+  inquiryTargets?: InquiryTargetConfig;
+  openAt?: number | null;
+  closeAt?: number | null;
+  instructions?: string;
+  actorUid: string;
+  actorName: string;
+  now?: number;
+}): Promise<InquiryBatchResult> {
+  const snap = await batchesRef().doc(input.id).get();
+  if (!snap.exists) return { ok: false, status: 404, message: "查無此查調條目" };
+  const current = readBatch(snap.id, (snap.data() || {}) as Record<string, unknown>);
+  let name = current.name;
+  if (input.name !== undefined) {
+    name = normalizeBatchName(input.name);
+    if (!name) return { ok: false, status: 400, message: "請輸入查調名稱" };
+  }
+  const now = input.now ?? Date.now();
+  const batch: IdentityTaxInquiryBatch = {
+    ...current,
+    name,
+    inquiryTargets:
+      input.inquiryTargets !== undefined
+        ? normalizeInquiryTargets(input.inquiryTargets)
+        : current.inquiryTargets,
+    openAt: input.openAt !== undefined ? input.openAt : current.openAt,
+    closeAt: input.closeAt !== undefined ? input.closeAt : current.closeAt,
+    instructions:
+      input.instructions !== undefined
+        ? input.instructions.slice(0, 20000)
+        : current.instructions,
+    updatedAt: now,
+    updatedBy: input.actorUid,
+    updatedByName: input.actorName,
+  };
+  await batchesRef().doc(batch.id).set(batch);
+  return { ok: true, batch };
+}
+
+export async function archiveInquiryBatch(input: {
+  id: string;
+  actorUid: string;
+  actorName: string;
+  now?: number;
+}): Promise<InquiryBatchResult> {
+  const snap = await batchesRef().doc(input.id).get();
+  if (!snap.exists) return { ok: false, status: 404, message: "查無此查調條目" };
+  const current = readBatch(snap.id, (snap.data() || {}) as Record<string, unknown>);
+  if (current.status === "archived") return { ok: true, batch: current };
+  const now = input.now ?? Date.now();
+  const batch: IdentityTaxInquiryBatch = {
+    ...current,
+    status: "archived",
+    archivedAt: now,
+    archivedBy: input.actorUid,
+    archivedByName: input.actorName,
+    updatedAt: now,
+    updatedBy: input.actorUid,
+    updatedByName: input.actorName,
+  };
+  await batchesRef().doc(batch.id).set(batch);
+  return { ok: true, batch };
+}
+
+export async function deleteInquiryBatch(id: string): Promise<
+  { ok: true } | { ok: false; status: 404; message: string }
+> {
+  const snap = await batchesRef().doc(id).get();
+  if (!snap.exists) return { ok: false, status: 404, message: "查無此查調條目" };
+  await batchesRef().doc(id).delete();
+  return { ok: true };
 }
 
 function emptyTaxInquiry(required: boolean): TaxInquiryState {
@@ -536,6 +707,104 @@ export async function buildInquiryRows(input: {
 
 export function statsOf(rows: InquiryRow[]): InquiryStats {
   return buildStats(rows);
+}
+
+/** 查調進度檢視範圍：all／grade:<年級>／class:<班級代碼> */
+export function normalizeProgressScope(raw: string | null | undefined): string | null {
+  const text = typeof raw === "string" ? raw.trim() : "";
+  if (!text || text === "all") return "all";
+  if (!text.startsWith("grade:") && !text.startsWith("class:")) return null;
+  const value = text.slice(text.indexOf(":") + 1).trim();
+  if (!value || value.length > 40 || /[\\/\s]/.test(value)) return null;
+  return `${text.slice(0, text.indexOf(":"))}:${value}`;
+}
+
+/** 以 count 聚合取得指定範圍的學生總數（省流摘要用，不讀名冊文件） */
+export async function countProgressRows(period: SchoolPeriod, scope: string): Promise<number> {
+  let query = scopedDb("identityTaxInquiry")
+    .collection(rosterCollection("student"))
+    .where("academicYear", "==", period.academicYear)
+    .where("semester", "==", period.semester);
+  if (scope.startsWith("grade:")) {
+    query = query.where("grade", "==", scope.slice("grade:".length));
+  } else if (scope.startsWith("class:")) {
+    query = query.where("classCode", "==", scope.slice("class:".length));
+  }
+  const snap = await query.count().get();
+  return snap.data().count;
+}
+
+/** 建立某次查調的進度名冊（依檢視範圍讀取當期名冊＋確認紀錄） */
+export async function buildProgressRows(input: {
+  period: SchoolPeriod;
+  scope: string;
+}): Promise<InquiryRow[]> {
+  const label = periodLabelOf(input.period);
+  const classCode = input.scope.startsWith("class:")
+    ? input.scope.slice("class:".length)
+    : undefined;
+  const [students, records] = await Promise.all([
+    loadTargetStudents(input.period, input.scope),
+    listRecords(label, classCode),
+  ]);
+  const byUid = new Map(records.map((record) => [record.studentUid, record]));
+  const rows: InquiryRow[] = [];
+  const seen = new Set<string>();
+
+  for (const student of students) {
+    const record = byUid.get(student.uid) ?? null;
+    seen.add(student.uid);
+    rows.push({
+      studentUid: student.uid,
+      studentName: student.name,
+      studentId: student.studentId,
+      seatNo: student.seatNo,
+      grade: student.grade,
+      classCode: student.classCode,
+      className: student.className,
+      status: record?.status ?? "missing",
+      identities: record?.identities ?? [],
+      identitySelections: record?.identitySelections ?? [],
+      taxSubject: record?.taxSubject ?? "both",
+      taxInquiry: record?.taxInquiry ?? emptyTaxInquiry(false),
+      father: record?.father ?? { idNumber: "" },
+      mother: record?.mother ?? { idNumber: "" },
+      self: record?.self ?? { idNumber: "" },
+      guardian: record?.guardian ?? { idNumber: "" },
+      note: record?.note ?? "",
+      confirmedAt: record?.confirmedAt ?? null,
+      updatedAt: record?.updatedAt ?? 0,
+    });
+  }
+  for (const record of records) {
+    if (seen.has(record.studentUid)) continue;
+    if (input.scope.startsWith("grade:") && record.grade !== input.scope.slice("grade:".length)) {
+      continue;
+    }
+    seen.add(record.studentUid);
+    rows.push({
+      studentUid: record.studentUid,
+      studentName: record.studentName,
+      studentId: "",
+      seatNo: "",
+      grade: record.grade,
+      classCode: record.classCode,
+      className: record.className,
+      status: record.status,
+      identities: record.identities,
+      identitySelections: record.identitySelections,
+      taxSubject: record.taxSubject,
+      taxInquiry: record.taxInquiry,
+      father: record.father,
+      mother: record.mother,
+      self: record.self,
+      guardian: record.guardian,
+      note: record.note,
+      confirmedAt: record.confirmedAt,
+      updatedAt: record.updatedAt,
+    });
+  }
+  return rows;
 }
 
 function csvCell(value: string): string {
