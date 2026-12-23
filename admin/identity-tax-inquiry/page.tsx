@@ -23,20 +23,13 @@ import {
   type IdentityOptionDef,
   type IdentityTaxInquiryBatch,
   type IdentityTaxInquirySettings,
-  type IdentityWindowState,
   type InquiryRow,
   type InquiryStats,
   type InquiryTargetConfig,
-  type InquiryTargetOptions,
-  type InquiryTargetStudent,
 } from "../../types/identity-tax-inquiry";
 
 interface SettingsForm {
   enabled: boolean;
-  openAt: string;
-  closeAt: string;
-  instructions: string;
-  inquiryTargets: InquiryTargetConfig;
   identityOptions: IdentityOptionDef[];
 }
 
@@ -53,16 +46,6 @@ const EMPTY_STATS: InquiryStats = {
 function formOf(settings: IdentityTaxInquirySettings): SettingsForm {
   return {
     enabled: settings.enabled,
-    openAt: toDateTimeLocal(settings.openAt),
-    closeAt: toDateTimeLocal(settings.closeAt),
-    instructions: settings.instructions,
-    inquiryTargets: {
-      allSchool: settings.inquiryTargets?.allSchool !== false,
-      grades: [...(settings.inquiryTargets?.grades ?? [])],
-      classes: [...(settings.inquiryTargets?.classes ?? [])],
-      students: [...(settings.inquiryTargets?.students ?? [])],
-      studentLabels: { ...(settings.inquiryTargets?.studentLabels ?? {}) },
-    },
     identityOptions: settings.identityOptions.map((option) => ({
       ...option,
       fields: option.fields.map((field) => ({ ...field, options: [...field.options] })),
@@ -95,7 +78,6 @@ export default function IdentityTaxInquiryAdminPage() {
   const [form, setForm] = useState<SettingsForm | null>(null);
   const [stats, setStats] = useState<InquiryStats>(EMPTY_STATS);
   const [period, setPeriod] = useState("");
-  const [windowState, setWindowState] = useState<IdentityWindowState>("unset");
   const [rows, setRows] = useState<InquiryRow[] | null>(null);
   const [batches, setBatches] = useState<IdentityTaxInquiryBatch[] | null>(null);
   const [batchDialog, setBatchDialog] = useState<BatchDialogState | null>(null);
@@ -108,17 +90,6 @@ export default function IdentityTaxInquiryAdminPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [optionInput, setOptionInput] = useState("");
-  const [targetOptions, setTargetOptions] = useState<InquiryTargetOptions | null>(null);
-  const [targetOptionsError, setTargetOptionsError] = useState("");
-  const [targetOptionsLoading, setTargetOptionsLoading] = useState(false);
-  const [studentScope, setStudentScope] = useState("");
-  const [studentQuery, setStudentQuery] = useState("");
-  const [studentResults, setStudentResults] = useState<InquiryTargetStudent[] | null>(null);
-  const [studentSearchScope, setStudentSearchScope] = useState("");
-  const [studentSearchError, setStudentSearchError] = useState("");
-  const [studentSearching, setStudentSearching] = useState(false);
-  const targetOptionsRequested = useRef(false);
-  const studentScopeCache = useRef<Map<string, InquiryTargetStudent[]>>(new Map());
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
   const applyPayload = useCallback(
@@ -126,14 +97,12 @@ export default function IdentityTaxInquiryAdminPage() {
       settings?: IdentityTaxInquirySettings;
       stats?: InquiryStats;
       period?: string;
-      windowState?: IdentityWindowState;
       rows?: InquiryRow[];
       batches?: IdentityTaxInquiryBatch[];
     }) => {
       if (data.settings) setForm(formOf(data.settings));
       if (data.stats) setStats(data.stats);
       if (typeof data.period === "string") setPeriod(data.period);
-      if (data.windowState) setWindowState(data.windowState);
       if (Array.isArray(data.rows)) {
         setRows(data.rows);
         setPage(1);
@@ -162,135 +131,6 @@ export default function IdentityTaxInquiryAdminPage() {
   useEffect(() => {
     void load();
   }, [load]);
-
-  /** 年級／班級清單只在使用者取消「全校」時才載入（學校設定 1 讀，不讀學生名冊） */
-  const ensureTargetOptions = useCallback(async () => {
-    if (targetOptionsRequested.current) return;
-    targetOptionsRequested.current = true;
-    setTargetOptionsLoading(true);
-    setTargetOptionsError("");
-    try {
-      const response = await fetch("/api/admin/identity-tax-inquiry?mode=target-options", {
-        cache: "no-store",
-      });
-      const data = await response.json();
-      if (!response.ok || !data.success) {
-        targetOptionsRequested.current = false;
-        setTargetOptionsError(data.message || "讀取年級／班級清單失敗");
-        return;
-      }
-      setTargetOptions(data.options as InquiryTargetOptions);
-    } catch {
-      targetOptionsRequested.current = false;
-      setTargetOptionsError("讀取年級／班級清單失敗");
-    } finally {
-      setTargetOptionsLoading(false);
-    }
-  }, []);
-
-  const updateInquiryTargets = (patch: Partial<InquiryTargetConfig>) => {
-    setForm((prev) =>
-      prev ? { ...prev, inquiryTargets: { ...prev.inquiryTargets, ...patch } } : prev
-    );
-  };
-
-  const toggleGroupTarget = (key: "grades" | "classes", value: string) => {
-    if (!form) return;
-    const current = form.inquiryTargets[key];
-    const next = current.includes(value)
-      ? current.filter((item) => item !== value)
-      : [...current, value];
-    updateInquiryTargets({ [key]: next });
-  };
-
-  const filterClassStudents = (list: InquiryTargetStudent[], query: string) => {
-    const keyword = query.trim().toLowerCase();
-    if (!keyword) return list;
-    return list.filter((student) =>
-      [student.name, student.studentId, student.classCode, student.className, student.seatNo].some(
-        (value) => value.toLowerCase().includes(keyword)
-      )
-    );
-  };
-
-  /**
-   * 學生搜尋：只在按鈕／Enter 時觸發。
-   * 依所選範圍（全校／年級／班級）讀取一次並快取；同一範圍後續搜尋直接在前端快取篩選，
-   * 不重複呼叫 API／Firestore，也不在載入頁面時預讀名冊。
-   */
-  const runStudentSearch = async () => {
-    const scope = studentScope.trim();
-    if (!scope) {
-      setStudentSearchError("請先選擇搜尋範圍（全校、年級或班級）");
-      return;
-    }
-    setStudentSearchError("");
-    let list = studentScopeCache.current.get(scope);
-    if (!list) {
-      setStudentSearching(true);
-      try {
-        const response = await fetch(
-          `/api/admin/identity-tax-inquiry?mode=target-students&scope=${encodeURIComponent(scope)}`,
-          { cache: "no-store" }
-        );
-        const data = await response.json();
-        if (!response.ok || !data.success) {
-          setStudentSearchError(data.message || "讀取學生失敗");
-          return;
-        }
-        list = Array.isArray(data.students) ? (data.students as InquiryTargetStudent[]) : [];
-        studentScopeCache.current.set(scope, list);
-      } catch {
-        setStudentSearchError("讀取學生失敗");
-        return;
-      } finally {
-        setStudentSearching(false);
-      }
-    }
-    setStudentSearchScope(scope);
-    setStudentResults(filterClassStudents(list, studentQuery));
-  };
-
-  const handleStudentQueryChange = (value: string) => {
-    setStudentQuery(value);
-    const scope = studentScope.trim();
-    if (scope && scope === studentSearchScope && studentResults !== null) {
-      const cached = studentScopeCache.current.get(scope);
-      if (cached) setStudentResults(filterClassStudents(cached, value));
-    }
-  };
-
-  const toggleStudentTarget = (student: InquiryTargetStudent) => {
-    if (!form) return;
-    const current = form.inquiryTargets.students;
-    const labels = { ...(form.inquiryTargets.studentLabels ?? {}) };
-    let next: string[];
-    if (current.includes(student.uid)) {
-      next = current.filter((uid) => uid !== student.uid);
-      delete labels[student.uid];
-    } else {
-      next = [...current, student.uid];
-      labels[student.uid] =
-        `${student.className || student.classCode}${student.seatNo ? ` ${student.seatNo}號` : ""} ${student.name}`.trim();
-    }
-    updateInquiryTargets({ students: next, studentLabels: labels });
-  };
-
-  const removeTargetStudent = (uid: string) => {
-    if (!form) return;
-    const labels = { ...(form.inquiryTargets.studentLabels ?? {}) };
-    delete labels[uid];
-    updateInquiryTargets({
-      students: form.inquiryTargets.students.filter((item) => item !== uid),
-      studentLabels: labels,
-    });
-  };
-
-  const selectedStudentEntries = useMemo(() => {
-    if (!form) return [];
-    const labels = form.inquiryTargets.studentLabels ?? {};
-    return form.inquiryTargets.students.map((uid) => ({ uid, label: labels[uid] || uid }));
-  }, [form]);
 
   const loadRows = useCallback(async () => {
     try {
@@ -324,10 +164,6 @@ export default function IdentityTaxInquiryAdminPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           enabled: form.enabled,
-          openAt: fromDateTimeLocal(form.openAt),
-          closeAt: fromDateTimeLocal(form.closeAt),
-          instructions: form.instructions,
-          inquiryTargets: form.inquiryTargets,
           identityOptions: orderedOptions,
         }),
       });
@@ -905,261 +741,6 @@ export default function IdentityTaxInquiryAdminPage() {
                 關閉後學生／教職員／家長端只顯示維護說明，資料仍保留。
               </span>
             </span>
-          </label>
-
-          <div className="border-themed rounded-md border p-3">
-            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-              <p className="text-t2 text-base font-bold">本次查調對象</p>
-              <span className="text-t3 text-xs">
-                {form.inquiryTargets.allSchool
-                  ? "全校"
-                  : `年級 ${form.inquiryTargets.grades.length}、班級 ${form.inquiryTargets.classes.length}、學生 ${form.inquiryTargets.students.length}`}
-              </span>
-            </div>
-            <p className="text-t3 mb-2 text-xs">
-              指定本次需要辦理財稅查調的學生；未列入的學生仍可確認註冊身分，但不會列入財稅查調。
-            </p>
-            <label className="text-t1 flex items-center gap-2 text-sm font-medium">
-              <input
-                type="checkbox"
-                checked={form.inquiryTargets.allSchool}
-                onChange={(event) => {
-                  if (event.target.checked) {
-                    updateInquiryTargets({
-                      allSchool: true,
-                      grades: [],
-                      classes: [],
-                      students: [],
-                      studentLabels: {},
-                    });
-                  } else {
-                    updateInquiryTargets({ allSchool: false });
-                    void ensureTargetOptions();
-                  }
-                }}
-              />
-              全校
-            </label>
-
-            {!form.inquiryTargets.allSchool &&
-              (targetOptionsError ? (
-                <p className="text-danger mt-2 text-xs">
-                  {targetOptionsError}{" "}
-                  <button
-                    type="button"
-                    className="underline"
-                    onClick={() => {
-                      targetOptionsRequested.current = false;
-                      void ensureTargetOptions();
-                    }}
-                  >
-                    重試
-                  </button>
-                </p>
-              ) : !targetOptions ? (
-                <p className="text-t3 mt-2 text-xs">
-                  {targetOptionsLoading ? "載入年級／班級清單中…" : ""}
-                </p>
-              ) : (
-                <div className="mt-3 grid gap-3 lg:grid-cols-3">
-                  <div>
-                    <p className="text-t2 mb-1 text-sm font-medium">年級</p>
-                    <div className="border-themed bg-surface max-h-48 space-y-1 overflow-y-auto rounded border p-2 text-sm">
-                      {targetOptions.grades.length === 0 ? (
-                        <span className="text-t3 text-xs">尚未設定年級資料</span>
-                      ) : (
-                        targetOptions.grades.map((grade) => (
-                          <label key={grade.value} className="text-t1 flex items-center gap-2">
-                            <input
-                              type="checkbox"
-                              checked={form.inquiryTargets.grades.includes(grade.value)}
-                              onChange={() => toggleGroupTarget("grades", grade.value)}
-                            />
-                            {grade.label}
-                          </label>
-                        ))
-                      )}
-                    </div>
-                  </div>
-
-                  <div>
-                    <p className="text-t2 mb-1 text-sm font-medium">班級</p>
-                    <div className="border-themed bg-surface max-h-48 space-y-1 overflow-y-auto rounded border p-2 text-sm">
-                      {targetOptions.classes.length === 0 ? (
-                        <span className="text-t3 text-xs">尚未設定班級資料</span>
-                      ) : (
-                        targetOptions.classes.map((item) => (
-                          <label key={item.code} className="text-t1 flex items-center gap-2">
-                            <input
-                              type="checkbox"
-                              checked={form.inquiryTargets.classes.includes(item.code)}
-                              onChange={() => toggleGroupTarget("classes", item.code)}
-                            />
-                            {item.name === item.code ? item.code : `${item.name}（${item.code}）`}
-                          </label>
-                        ))
-                      )}
-                    </div>
-                  </div>
-
-                  <div>
-                    <div className="mb-1 flex items-center justify-between gap-2">
-                      <p className="text-t2 text-sm font-medium">學生</p>
-                      {form.inquiryTargets.students.length > 0 && (
-                        <button
-                          type="button"
-                          className="text-t3 text-xs underline"
-                          onClick={() => updateInquiryTargets({ students: [], studentLabels: {} })}
-                        >
-                          清除已選
-                        </button>
-                      )}
-                    </div>
-                    <select
-                      className="input-theme mb-2 w-full rounded px-2 py-1 text-sm"
-                      value={studentScope}
-                      aria-label="選擇學生搜尋範圍"
-                      onChange={(event) => {
-                        setStudentScope(event.target.value);
-                        setStudentResults(null);
-                        setStudentSearchScope("");
-                        setStudentSearchError("");
-                      }}
-                    >
-                      <option value="">選擇搜尋範圍</option>
-                      <option value="all">全校</option>
-                      {targetOptions.grades.length > 0 && (
-                        <optgroup label="年級">
-                          {targetOptions.grades.map((grade) => (
-                            <option key={`grade:${grade.value}`} value={`grade:${grade.value}`}>
-                              {grade.label}
-                            </option>
-                          ))}
-                        </optgroup>
-                      )}
-                      {targetOptions.classes.length > 0 && (
-                        <optgroup label="班級">
-                          {targetOptions.classes.map((item) => (
-                            <option key={`class:${item.code}`} value={`class:${item.code}`}>
-                              {item.name === item.code ? item.code : `${item.name}（${item.code}）`}
-                            </option>
-                          ))}
-                        </optgroup>
-                      )}
-                    </select>
-                    <div className="mb-2 flex flex-wrap gap-2">
-                      <input
-                        className="input-theme min-w-0 flex-1 rounded px-2 py-1 text-sm"
-                        value={studentQuery}
-                        onChange={(event) => handleStudentQueryChange(event.target.value)}
-                        onKeyDown={(event) => {
-                          if (event.key === "Enter") {
-                            event.preventDefault();
-                            void runStudentSearch();
-                          }
-                        }}
-                        placeholder="姓名／學號／座號（可留空）"
-                        aria-label="搜尋學生"
-                      />
-                      <button
-                        type="button"
-                        className="btn-theme rounded px-3 py-1 text-sm disabled:opacity-50"
-                        disabled={studentSearching}
-                        onClick={() => void runStudentSearch()}
-                      >
-                        {studentSearching ? "搜尋中…" : "搜尋"}
-                      </button>
-                    </div>
-                    {studentSearchError && (
-                      <p className="text-danger mb-1 text-xs">{studentSearchError}</p>
-                    )}
-                    {selectedStudentEntries.length > 0 && (
-                      <div className="mb-2 flex flex-wrap gap-1">
-                        {selectedStudentEntries.map((entry) => (
-                          <button
-                            key={entry.uid}
-                            type="button"
-                            className="border-themed bg-surface text-t1 rounded border px-2 py-0.5 text-xs"
-                            title="點擊移除"
-                            onClick={() => removeTargetStudent(entry.uid)}
-                          >
-                            {entry.label} ✕
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                    {studentResults === null ? (
-                      <p className="text-t3 text-xs">
-                        尚未載入學生；請選擇搜尋範圍後按「搜尋」或 Enter。
-                      </p>
-                    ) : (
-                      <>
-                        <div className="border-themed bg-surface max-h-48 space-y-1 overflow-y-auto rounded border p-2 text-sm">
-                          {studentResults.length === 0 ? (
-                            <span className="text-t3 text-xs">沒有符合的學生</span>
-                          ) : (
-                            studentResults.map((student) => (
-                              <label
-                                key={student.uid}
-                                className="text-t1 flex items-start gap-2"
-                              >
-                                <input
-                                  type="checkbox"
-                                  className="mt-0.5"
-                                  checked={form.inquiryTargets.students.includes(student.uid)}
-                                  onChange={() => toggleStudentTarget(student)}
-                                />
-                                <span>
-                                  {student.className || student.classCode}
-                                  {student.seatNo ? ` ${student.seatNo}號` : ""} {student.name}
-                                  {student.studentId ? (
-                                    <span className="text-t3 text-xs">（{student.studentId}）</span>
-                                  ) : null}
-                                </span>
-                              </label>
-                            ))
-                          )}
-                        </div>
-                      </>
-                    )}
-                  </div>
-                </div>
-              ))}
-          </div>
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="block">
-              <span className="text-t2 mb-1 block text-base font-bold">確認開放時間</span>
-              <input
-                type="datetime-local"
-                className="input-theme w-full rounded px-3 py-2 text-sm"
-                value={form.openAt}
-                onChange={(event) => setForm({ ...form, openAt: event.target.value })}
-              />
-            </label>
-            <label className="block">
-              <span className="text-t2 mb-1 block text-base font-bold">確認截止時間</span>
-              <input
-                type="datetime-local"
-                className="input-theme w-full rounded px-3 py-2 text-sm"
-                value={form.closeAt}
-                onChange={(event) => setForm({ ...form, closeAt: event.target.value })}
-              />
-            </label>
-          </div>
-          <p className="text-t3 text-xs">
-            目前狀態：{IDENTITY_WINDOW_LABELS[windowState]}（未設定開放時間＝學生端唯讀）
-          </p>
-
-          <label className="block">
-            <span className="text-t2 mb-1 block text-base font-bold">實施說明</span>
-            <RichTextEditor
-              value={form.instructions}
-              onChange={(value) => setForm({ ...form, instructions: value })}
-              maxLength={2000}
-              placeholder="提供給學生與家長閱讀的說明"
-              ariaLabel="實施說明"
-            />
           </label>
 
           <div className="border-themed rounded-md border p-3">

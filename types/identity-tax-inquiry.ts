@@ -319,13 +319,13 @@ export interface IdentityTaxInquiryBatch {
   name: string;
   period: string;
   status: InquiryBatchStatus;
-  /** 本次查調對象（發起時快照，可於條目展開後編輯） */
+  /** 此查調的查調對象（全校／年級／班級／個別學生；未設定時為全校） */
   inquiryTargets: InquiryTargetConfig;
-  /** 學生確認開放時間（epoch ms）；null＝未設定 */
+  /** 此查調的學生確認開放時間（epoch ms）；null＝未設定 */
   openAt: number | null;
-  /** 學生確認截止時間（epoch ms）；null＝未設定 */
+  /** 此查調的學生確認截止時間（epoch ms）；null＝未設定 */
   closeAt: number | null;
-  /** 實施說明（純文字） */
+  /** 此查調的實施說明（純文字） */
   instructions: string;
   createdAt: number;
   createdBy: string;
@@ -350,6 +350,7 @@ export function defaultBatchName(period: string, existingCount: number): string 
 export interface IdentityTaxInquirySettings {
   /** 功能總開關（模組層級；預設關閉，fail-safe） */
   enabled: boolean;
+  /** 以下四欄（openAt／closeAt／instructions／inquiryTargets）為舊版相容欄位；管理頁已改由各查調條目各自設定 */
   /** 學生確認開放時間（epoch ms）；null＝未設定 */
   openAt: number | null;
   /** 學生確認截止時間（epoch ms）；null＝未設定 */

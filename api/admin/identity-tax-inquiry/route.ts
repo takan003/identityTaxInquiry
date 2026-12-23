@@ -287,11 +287,39 @@ export async function POST(request: NextRequest) {
       const id = typeof body.id === "string" ? body.id.trim() : "";
       if (action === "batch:create") {
         const periodInfo = await getCurrentPeriod();
-        const settings = await getSettings();
+        const openAt = typeof body.openAt === "number" && body.openAt > 0 ? body.openAt : null;
+        const closeAt = typeof body.closeAt === "number" && body.closeAt > 0 ? body.closeAt : null;
+        if (openAt !== null && closeAt !== null && closeAt <= openAt) {
+          return NextResponse.json(
+            { success: false, message: "確認截止時間必須晚於開放時間" },
+            { status: 400, headers: noStore }
+          );
+        }
+        const inquiryTargets = normalizeInquiryTargets(body.inquiryTargets);
+        if (
+          !inquiryTargets.allSchool &&
+          inquiryTargets.grades.length === 0 &&
+          inquiryTargets.classes.length === 0 &&
+          inquiryTargets.students.length === 0
+        ) {
+          return NextResponse.json(
+            {
+              success: false,
+              message: "請至少選擇一個查調對象（年級、班級或學生），或勾選「全校」",
+            },
+            { status: 400, headers: noStore }
+          );
+        }
         const result = await createInquiryBatch({
           name: typeof body.name === "string" ? body.name : "",
           period: periodLabelOf(periodInfo),
-          settings,
+          inquiryTargets,
+          openAt,
+          closeAt,
+          instructions:
+            typeof body.instructions === "string"
+              ? normalizeRichHtmlField(body.instructions, 20000)
+              : "",
           actorUid: session.uid,
           actorName,
         });
@@ -448,15 +476,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const openAt = typeof body.openAt === "number" && body.openAt > 0 ? body.openAt : null;
-    const closeAt = typeof body.closeAt === "number" && body.closeAt > 0 ? body.closeAt : null;
-    if (openAt !== null && closeAt !== null && closeAt <= openAt) {
-      return NextResponse.json(
-        { success: false, message: "確認截止時間必須晚於開放時間" },
-        { status: 400, headers: noStore }
-      );
-    }
-
     const optionsRaw = Array.isArray(body.identityOptions) ? body.identityOptions : [];
     if (optionsRaw.length === 0) {
       return NextResponse.json(
@@ -464,30 +483,18 @@ export async function POST(request: NextRequest) {
         { status: 400, headers: noStore }
       );
     }
+    // 管理規則只儲存啟用開關與身分別選項；各次查調對象／開放起訖／實施說明改由查調條目各自保存。
+    // 舊版 settings 欄位保留原值，僅為相容尚未改讀查調條目的端點。
+    const current = await getSettings();
     const draftSettings = normalizeSettings({
+      ...current,
       enabled: body.enabled === true,
-      openAt,
-      closeAt,
-      instructions: normalizeRichHtmlField(body.instructions, 20000),
-      inquiryTargets: body.inquiryTargets,
       identityOptions: optionsRaw,
       updatedAt: Date.now(),
     });
     if (draftSettings.identityOptions.length === 0) {
       return NextResponse.json(
         { success: false, message: "請至少設定一個有效的身分別名稱" },
-        { status: 400, headers: noStore }
-      );
-    }
-    const targets = draftSettings.inquiryTargets;
-    if (
-      !targets.allSchool &&
-      targets.grades.length === 0 &&
-      targets.classes.length === 0 &&
-      targets.students.length === 0
-    ) {
-      return NextResponse.json(
-        { success: false, message: "請至少選擇一個查調對象（年級、班級或學生），或勾選「全校」" },
         { status: 400, headers: noStore }
       );
     }
@@ -506,9 +513,6 @@ export async function POST(request: NextRequest) {
     const next: IdentityTaxInquirySettings = {
       ...draftSettings,
       enabled: body.enabled === true,
-      openAt,
-      closeAt,
-      instructions: normalizeRichHtmlField(body.instructions, 20000),
       updatedAt: Date.now(),
     };
 

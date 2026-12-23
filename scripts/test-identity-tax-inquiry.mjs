@@ -214,16 +214,9 @@ function batchFixture() {
 
 test("inquiry batches can be created, edited, archived and deleted", async () => {
   const { lib, docs } = batchFixture();
-  const batchSettings = {
-    inquiryTargets: { allSchool: false, grades: ["1"], classes: [], students: ["uid-a"], studentLabels: { "uid-a": "101 1號 王小明" } },
-    openAt: now - 1000,
-    closeAt: now + 10000,
-    instructions: "1. 測試說明",
-  };
   const empty = await lib.createInquiryBatch({
     name: "   ",
     period: "115-1",
-    settings: batchSettings,
     actorUid: "u1",
     actorName: "王主任",
     now,
@@ -235,7 +228,6 @@ test("inquiry batches can be created, edited, archived and deleted", async () =>
   const created = await lib.createInquiryBatch({
     name: "  第1次查調  ",
     period: "115-1",
-    settings: batchSettings,
     actorUid: "u1",
     actorName: "王主任",
     now,
@@ -243,10 +235,16 @@ test("inquiry batches can be created, edited, archived and deleted", async () =>
   assert.equal(created.ok, true);
   assert.equal(created.batch.name, "第1次查調");
   assert.equal(created.batch.status, "active");
-  assert.deepEqual(created.batch.inquiryTargets, batchSettings.inquiryTargets);
-  assert.equal(created.batch.openAt, batchSettings.openAt);
-  assert.equal(created.batch.closeAt, batchSettings.closeAt);
-  assert.equal(created.batch.instructions, batchSettings.instructions);
+  assert.deepEqual(created.batch.inquiryTargets, {
+    allSchool: true,
+    grades: [],
+    classes: [],
+    students: [],
+    studentLabels: {},
+  });
+  assert.equal(created.batch.openAt, null);
+  assert.equal(created.batch.closeAt, null);
+  assert.equal(created.batch.instructions, "");
   assert.equal((await lib.listInquiryBatches()).length, 1);
 
   const updated = await lib.updateInquiryBatch({
@@ -295,6 +293,33 @@ test("inquiry batches can be created, edited, archived and deleted", async () =>
   assert.equal(deleted.ok, true);
   assert.equal((await lib.listInquiryBatches()).length, 0);
   assert.equal((await lib.deleteInquiryBatch(created.batch.id)).status, 404);
+});
+
+test("inquiry batch creation accepts its own targets, window and instructions", async () => {
+  const { lib } = batchFixture();
+  const created = await lib.createInquiryBatch({
+    name: "補件查調",
+    period: "115-1",
+    inquiryTargets: {
+      allSchool: false,
+      grades: ["1"],
+      classes: [],
+      students: ["uid-a"],
+      studentLabels: { "uid-a": "101 1號 王小明" },
+    },
+    openAt: now - 1000,
+    closeAt: now + 10000,
+    instructions: "1. 測試說明",
+    actorUid: "u1",
+    actorName: "王主任",
+    now,
+  });
+  assert.equal(created.ok, true);
+  assert.equal(created.batch.inquiryTargets.allSchool, false);
+  assert.deepEqual(created.batch.inquiryTargets.students, ["uid-a"]);
+  assert.equal(created.batch.openAt, now - 1000);
+  assert.equal(created.batch.closeAt, now + 10000);
+  assert.equal(created.batch.instructions, "1. 測試說明");
 });
 
 test("progress scope accepts all, grade and class and rejects malformed scopes", () => {

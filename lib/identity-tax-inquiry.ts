@@ -138,7 +138,14 @@ export async function getInquiryBatch(id: string): Promise<IdentityTaxInquiryBat
 export async function createInquiryBatch(input: {
   name: string;
   period: string;
-  settings: Pick<IdentityTaxInquirySettings, "inquiryTargets" | "openAt" | "closeAt" | "instructions">;
+  /** 此查調的查調對象；省略時為全校 */
+  inquiryTargets?: InquiryTargetConfig;
+  /** 此查調的學生確認開放時間；省略時未設定 */
+  openAt?: number | null;
+  /** 此查調的學生確認截止時間；省略時未設定 */
+  closeAt?: number | null;
+  /** 此查調的實施說明；省略時空白 */
+  instructions?: string;
   actorUid: string;
   actorName: string;
   now?: number;
@@ -154,10 +161,11 @@ export async function createInquiryBatch(input: {
     name,
     period: input.period,
     status: "active",
-    inquiryTargets: normalizeInquiryTargets(input.settings.inquiryTargets),
-    openAt: input.settings.openAt,
-    closeAt: input.settings.closeAt,
-    instructions: input.settings.instructions.slice(0, 20000),
+    inquiryTargets: normalizeInquiryTargets(input.inquiryTargets),
+    openAt: typeof input.openAt === "number" && input.openAt > 0 ? input.openAt : null,
+    closeAt: typeof input.closeAt === "number" && input.closeAt > 0 ? input.closeAt : null,
+    instructions:
+      typeof input.instructions === "string" ? input.instructions.slice(0, 20000) : "",
     createdAt: now,
     createdBy: input.actorUid,
     createdByName: input.actorName,
