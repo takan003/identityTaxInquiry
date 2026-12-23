@@ -14,7 +14,7 @@
   "author": {
     "author": "takan003",
     "authorUrl": "https://github.com/takan003",
-    "version": "0.1.36",
+    "version": "0.1.37",
     "releasedAt": "2026-12-23"
   },
   "provides": { "student": true, "parent": true, "staff": true, "admin": true },
@@ -66,6 +66,13 @@
   ],
   "hooks": [],
   "changelog": [
+    {
+      "version": "0.1.37",
+      "releasedAt": "2026-12-23",
+      "notes": [
+        "身分別選項卡片的上移、下移、刪除按鈕改置於卡片左側並垂直排列，名稱與其餘欄位位於右側。"
+      ]
+    },
     {
       "version": "0.1.36",
       "releasedAt": "2026-12-23",

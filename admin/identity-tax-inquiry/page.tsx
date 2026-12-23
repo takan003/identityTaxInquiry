@@ -446,43 +446,47 @@ export default function IdentityTaxInquiryAdminPage() {
     const index = group.findIndex((item) => item.id === option.id);
     return (
       <div key={option.id} className="border-themed rounded-md border p-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-t3 w-6 shrink-0 text-xs tabular-nums" aria-hidden="true">
-            {index + 1}.
-          </span>
-          <input
-            className="input-theme min-w-40 flex-1 rounded px-3 py-2 text-sm"
-            value={option.label}
-            maxLength={40}
-            aria-label="身分別名稱"
-            onChange={(event) => updateOption(option.id, { label: event.target.value })}
-          />
-          <button
-            type="button"
-            className="btn-theme rounded px-2 py-1 text-xs disabled:opacity-40"
-            disabled={index <= 0}
-            aria-label="上移"
-            onClick={() => moveOption(option.id, -1)}
-          >
-            ↑
-          </button>
-          <button
-            type="button"
-            className="btn-theme rounded px-2 py-1 text-xs disabled:opacity-40"
-            disabled={index === group.length - 1}
-            aria-label="下移"
-            onClick={() => moveOption(option.id, 1)}
-          >
-            ↓
-          </button>
-          <button
-            type="button"
-            className="text-danger rounded px-2 py-1 text-xs"
-            onClick={() => removeOption(option.id)}
-          >
-            刪除
-          </button>
-        </div>
+        <div className="flex items-start gap-3">
+          <div className="flex shrink-0 flex-col gap-1">
+            <button
+              type="button"
+              className="btn-theme rounded px-2 py-1 text-xs disabled:opacity-40"
+              disabled={index <= 0}
+              aria-label="上移"
+              onClick={() => moveOption(option.id, -1)}
+            >
+              ↑
+            </button>
+            <button
+              type="button"
+              className="btn-theme rounded px-2 py-1 text-xs disabled:opacity-40"
+              disabled={index === group.length - 1}
+              aria-label="下移"
+              onClick={() => moveOption(option.id, 1)}
+            >
+              ↓
+            </button>
+            <button
+              type="button"
+              className="text-danger rounded px-2 py-1 text-xs"
+              onClick={() => removeOption(option.id)}
+            >
+              刪除
+            </button>
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-t3 w-6 shrink-0 text-xs tabular-nums" aria-hidden="true">
+                {index + 1}.
+              </span>
+              <input
+                className="input-theme min-w-40 flex-1 rounded px-3 py-2 text-sm"
+                value={option.label}
+                maxLength={40}
+                aria-label="身分別名稱"
+                onChange={(event) => updateOption(option.id, { label: event.target.value })}
+              />
+            </div>
         <div className="mt-2 flex flex-wrap items-center gap-4 text-sm">
           <label className="text-danger flex items-center gap-2">
             <input
@@ -680,6 +684,8 @@ export default function IdentityTaxInquiryAdminPage() {
             </button>
           </div>
         </details>
+          </div>
+        </div>
       </div>
     );
   };
