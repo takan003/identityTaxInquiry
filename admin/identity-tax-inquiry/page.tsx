@@ -720,7 +720,6 @@ export default function IdentityTaxInquiryAdminPage() {
             <DisclosureArrow />
             管理規則
           </h2>
-          <span className="text-t3 text-xs">{period ? `${period} 學期` : ""}</span>
         </summary>
 
         <div className="mt-3 space-y-4">
