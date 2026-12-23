@@ -182,6 +182,11 @@ test("benefit summary formats type, amount and fallback", () => {
   assert.equal(types.benefitSummaryOf({ benefitType: "", benefitAmount: 500 }), "新臺幣 500 元");
   assert.equal(types.benefitSummaryOf({ benefitType: "", benefitAmount: null }), "未提供");
   assert.equal(types.benefitSummaryOf({ benefitType: "subsidy", benefitAmount: 0 }), "補助");
+  assert.equal(types.hasBenefitInfo({ benefitType: "", benefitAmount: null, benefitNote: "" }), false);
+  assert.equal(types.hasBenefitInfo({ benefitType: "", benefitAmount: null, benefitNote: "   " }), false);
+  assert.equal(types.hasBenefitInfo({ benefitType: "subsidy", benefitAmount: null, benefitNote: "" }), true);
+  assert.equal(types.hasBenefitInfo({ benefitType: "", benefitAmount: 500, benefitNote: "" }), true);
+  assert.equal(types.hasBenefitInfo({ benefitType: "", benefitAmount: null, benefitNote: "說明" }), true);
 });
 
 test("inquiry batch names normalize and default names increment", () => {

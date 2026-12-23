@@ -14,7 +14,7 @@
   "author": {
     "author": "takan003",
     "authorUrl": "https://github.com/takan003",
-    "version": "0.1.39",
+    "version": "0.1.40",
     "releasedAt": "2026-12-23"
   },
   "provides": { "student": true, "parent": true, "staff": true, "admin": true },
@@ -66,6 +66,13 @@
   ],
   "hooks": [],
   "changelog": [
+    {
+      "version": "0.1.40",
+      "releasedAt": "2026-12-23",
+      "notes": [
+        "學生端身分別的 ? 資訊圖示：優待性質與項目說明皆未提供時不顯示；展開後的資訊改為直接顯示在選項下方，不再使用內層卡片外框。"
+      ]
+    },
     {
       "version": "0.1.39",
       "releasedAt": "2026-12-23",

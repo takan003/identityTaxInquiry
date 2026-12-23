@@ -85,6 +85,17 @@ export function benefitSummaryOf(
   return "未提供";
 }
 
+/** 是否有提供優待性質或項目說明（兩者皆無時不顯示 ? 圖示） */
+export function hasBenefitInfo(
+  option: Pick<IdentityOptionDef, "benefitType" | "benefitAmount" | "benefitNote">
+): boolean {
+  return (
+    Boolean(option.benefitType) ||
+    (typeof option.benefitAmount === "number" && option.benefitAmount > 0) ||
+    Boolean(option.benefitNote?.trim())
+  );
+}
+
 /** 學生勾選結果（存 label 快照，改名後舊資料仍可讀） */
 export interface IdentitySelection {
   optionId: string;
