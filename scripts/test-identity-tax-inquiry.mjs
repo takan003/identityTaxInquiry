@@ -35,13 +35,14 @@ const {
 const now = 1_800_000_000_000;
 const settings = { ...DEFAULT_IDENTITY_TAX_INQUIRY_SETTINGS, openAt: now - 1000, closeAt: null };
 const person = { idNumber: "A123456789" };
+const motherPerson = { idNumber: "B223456789" };
 
 function input(overrides = {}) {
   return {
     identitySelections: [{ optionId: "low-income", values: {} }],
     taxSubject: "both",
     father: { ...person },
-    mother: { ...person },
+    mother: { ...motherPerson },
     self: { idNumber: "" },
     guardian: { idNumber: "" },
     personalDataConsent: true,
@@ -55,7 +56,7 @@ for (const taxSubject of ["both", "one", "self", "guardian"]) {
     const raw = input({
       taxSubject,
       father: taxSubject === "both" || taxSubject === "one" ? person : {},
-      mother: taxSubject === "both" ? person : {},
+      mother: taxSubject === "both" ? motherPerson : {},
       self: taxSubject === "self" ? person : {},
       guardian: taxSubject === "guardian" ? person : {},
     });
@@ -132,6 +133,77 @@ test("malformed ID numbers are still rejected for drafts and confirmations", () 
       false
     );
   }
+});
+
+test("required identity fields must be filled before confirmation", () => {
+  const option = types.DEFAULT_IDENTITY_OPTIONS.find((item) => item.id === "disabled-student");
+  const customSettings = { identityOptions: [option] };
+  const raw = input({
+    identitySelections: [{ optionId: "disabled-student", values: {} }],
+    father: person,
+    mother: motherPerson,
+  });
+  const missing = parseRecordInput(raw, customSettings, "confirm");
+  assert.equal(missing.ok, false);
+  assert.match(missing.message, /障礙程度/);
+  const filled = parseRecordInput(
+    {
+      ...raw,
+      identitySelections: [
+        { optionId: "disabled-student", values: { "disability-level": ["重度"] } },
+      ],
+    },
+    customSettings,
+    "confirm"
+  );
+  assert.equal(filled.ok, true);
+});
+
+test("required select without options cannot pass confirmation", () => {
+  const customSettings = {
+    identityOptions: [
+      {
+        id: "custom",
+        label: "測試身分別",
+        enabled: true,
+        taxInquiry: false,
+        exclusiveGroup: "",
+        fields: [{ id: "level", type: "select", label: "程度", required: true, options: [] }],
+      },
+    ],
+  };
+  const parsed = parseRecordInput(
+    input({ identitySelections: [{ optionId: "custom", values: {} }], father: {}, mother: {} }),
+    customSettings,
+    "confirm"
+  );
+  assert.equal(parsed.ok, false);
+  assert.match(parsed.message, /請選擇程度/);
+});
+
+test("duplicate parent ID numbers are rejected for both and one", () => {
+  for (const taxSubject of ["both", "one"]) {
+    const parsed = parseRecordInput(
+      input({ taxSubject, father: person, mother: { ...person } }),
+      settings,
+      "confirm"
+    );
+    assert.equal(parsed.ok, false);
+    assert.match(parsed.message, /不可相同/);
+  }
+  const draft = parseRecordInput(
+    input({ father: person, mother: { ...person }, personalDataConsent: false }),
+    settings,
+    "draft"
+  );
+  assert.equal(draft.ok, false);
+  assert.match(draft.message, /不可相同/);
+  const distinct = parseRecordInput(
+    input({ taxSubject: "both", father: person, mother: motherPerson }),
+    settings,
+    "confirm"
+  );
+  assert.equal(distinct.ok, true);
 });
 
 test("inquiry targets normalize to default whole school and match union scopes", () => {
@@ -507,9 +579,22 @@ test("CSV has no tax-name columns and includes all four subject ID numbers", asy
   const { lib, saveInput } = storageFixture();
   const saved = await lib.saveStudentRecord({
     ...saveInput,
-    value: { ...saveInput.value, taxSubject: "self", self: person, guardian: person },
+    value: {
+      ...saveInput.value,
+      taxSubject: "self",
+      father: person,
+      mother: motherPerson,
+      self: person,
+      guardian: motherPerson,
+    },
   });
   const row = { ...saved.record, studentId: "fixture-id", seatNo: "1" };
+  const expectedIds = {
+    父身分證: person.idNumber,
+    母身分證: motherPerson.idNumber,
+    本人身分證: person.idNumber,
+    監護人身分證: motherPerson.idNumber,
+  };
   for (const includeIdNumbers of [true, false]) {
     const csv = lib.buildInquiryCsv([row], includeIdNumbers);
     const [header, data] = csv.split("\r\n").map((line) => line.split(","));
@@ -518,10 +603,10 @@ test("CSV has no tax-name columns and includes all four subject ID numbers", asy
     for (const label of ["父姓名", "母姓名", "監護人姓名"]) {
       assert.equal(header.includes(label), false);
     }
-    for (const label of ["父身分證", "母身分證", "本人身分證", "監護人身分證"]) {
+    for (const [label, idNumber] of Object.entries(expectedIds)) {
       assert.equal(
         data[header.indexOf(label)],
-        includeIdNumbers ? person.idNumber : maskIdNumber(person.idNumber)
+        includeIdNumbers ? idNumber : maskIdNumber(idNumber)
       );
     }
   }

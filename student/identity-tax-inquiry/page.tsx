@@ -120,6 +120,31 @@ export default function IdentityTaxInquiryStudentPage() {
         setToast({ kind: "error", text: "請至少選擇一個註冊身分別" });
         return;
       }
+      if (settings) {
+        for (const selection of selections) {
+          const def = settings.identityOptions.find((option) => option.id === selection.optionId);
+          if (!def) continue;
+          for (const field of def.fields) {
+            const values = (selection.values[field.id] ?? [])
+              .map((value) => value.trim())
+              .filter(Boolean);
+            if (field.required && values.length === 0) {
+              setToast({
+                kind: "error",
+                text: `「${def.label}」請${field.type === "text" ? "填寫" : "選擇"}${field.label}`,
+              });
+              return;
+            }
+            if (field.label.includes("身分證") && values[0] && !isValidIdNumber(values[0])) {
+              setToast({
+                kind: "error",
+                text: `「${def.label}」${field.label}格式不正確（例：A123456789）`,
+              });
+              return;
+            }
+          }
+        }
+      }
       for (const parent of [father, mother, self, guardian]) {
         if (parent.idNumber && !isValidIdNumber(parent.idNumber)) {
           setToast({ kind: "error", text: "身分證字號格式不正確（例：A123456789）" });
@@ -142,6 +167,15 @@ export default function IdentityTaxInquiryStudentPage() {
         }
         if (taxSubject === "guardian" && !complete(guardian)) {
           setToast({ kind: "error", text: "請填寫監護人的身分證字號" });
+          return;
+        }
+        if (
+          (taxSubject === "both" || taxSubject === "one") &&
+          father.idNumber.trim() &&
+          mother.idNumber.trim() &&
+          father.idNumber.trim().toUpperCase() === mother.idNumber.trim().toUpperCase()
+        ) {
+          setToast({ kind: "error", text: "父、母的身分證字號不可相同，請確認是否填錯" });
           return;
         }
       }

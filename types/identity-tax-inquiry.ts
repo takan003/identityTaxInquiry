@@ -851,10 +851,6 @@ function parseSelectionFields(
       values[field.id] = text ? [text] : [];
       continue;
     }
-    if (field.options.length === 0) {
-      values[field.id] = [];
-      continue;
-    }
     const allowed = field.options.map((option) => fieldOptionName(option));
     const invalid = picked.find((value) => !allowed.includes(value));
     if (invalid) {
@@ -862,6 +858,10 @@ function parseSelectionFields(
     }
     if (mode === "confirm" && field.required && picked.length === 0) {
       return { ok: false, message: `「${def.label}」請選擇${field.label}` };
+    }
+    if (field.options.length === 0) {
+      values[field.id] = [];
+      continue;
     }
     values[field.id] = picked;
   }
@@ -949,11 +949,21 @@ export function parseRecordInput(
           ? "guardian"
           : "both";
   const note = cleanString(data.note, NOTE_MAX);
+  const requiresTax = options.taxTarget !== false && needsTaxInquiry(selections, settings);
+
+  if (
+    requiresTax &&
+    (taxSubject === "both" || taxSubject === "one") &&
+    father.idNumber &&
+    father.idNumber === mother.idNumber
+  ) {
+    return { ok: false, message: "父、母的身分證字號不可相同，請確認是否填錯" };
+  }
 
   if (mode === "confirm") {
     if (selections.length === 0) return { ok: false, message: "請至少選擇一個註冊身分別" };
     // 只有在「本次查調對象」範圍內且身分別需要查調時，才要求填寫查調證號
-    if (options.taxTarget !== false && needsTaxInquiry(selections, settings)) {
+    if (requiresTax) {
       if (taxSubject === "both" && !(isCompleteParent(father) && isCompleteParent(mother))) {
         return {
           ok: false,

@@ -14,7 +14,7 @@
   "author": {
     "author": "takan003",
     "authorUrl": "https://github.com/takan003",
-    "version": "0.1.44",
+    "version": "0.1.45",
     "releasedAt": "2026-12-24"
   },
   "provides": { "student": true, "parent": true, "staff": true, "admin": true },
@@ -67,6 +67,14 @@
   ],
   "hooks": [],
   "changelog": [
+    {
+      "version": "0.1.45",
+      "releasedAt": "2026-12-24",
+      "notes": [
+        "學生送出確認前先檢查身分別必填進階選項，未填寫會提示並阻止送出；伺服器端同步補強必填選項檢核。",
+        "父、母身分證字號填寫相同時會提示錯誤並阻止送出（學生端與伺服器端皆檢查）。"
+      ]
+    },
     {
       "version": "0.1.44",
       "releasedAt": "2026-12-24",
