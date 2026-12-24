@@ -804,6 +804,20 @@ export function selectionsFromLabels(
   });
 }
 
+/** 名冊顯示用：列出有填寫的財稅查調對象身分證字號（父、母、本人、監護人） */
+export function filledTaxIds(
+  row: Pick<InquiryRow, "father" | "mother" | "self" | "guardian">
+): Array<{ label: string; idNumber: string }> {
+  return [
+    { label: "父", value: row.father.idNumber },
+    { label: "母", value: row.mother.idNumber },
+    { label: "本人", value: row.self.idNumber },
+    { label: "監護人", value: row.guardian.idNumber },
+  ]
+    .map((item) => ({ label: item.label, idNumber: item.value.trim().toUpperCase() }))
+    .filter((item) => item.idNumber !== "");
+}
+
 /** 身分別摘要（含進階選項），供名冊／家長端顯示 */
 export function summarizeSelections(selections: IdentitySelection[]): string {
   return selections

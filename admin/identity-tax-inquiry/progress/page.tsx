@@ -10,6 +10,7 @@ import {
   IDENTITY_WINDOW_LABELS,
   INQUIRY_BATCH_STATUS_LABELS,
   TAX_INQUIRY_STATUS_LABELS,
+  filledTaxIds,
   formatDateTime,
   summarizeSelections,
   windowStateOf,
@@ -463,9 +464,16 @@ export default function IdentityTaxInquiryProgressPage() {
                                 {row.studentName || "—"}
                               </td>
                               <td className="border border-themed px-2 py-2">
-                                {summarizeSelections(row.identitySelections) ||
-                                  row.identities.join("、") ||
-                                  "—"}
+                                <span className="block">
+                                  {summarizeSelections(row.identitySelections) ||
+                                    row.identities.join("、") ||
+                                    "—"}
+                                </span>
+                                {filledTaxIds(row).map((entry) => (
+                                  <span key={entry.label} className="text-t2 block text-xs">
+                                    {entry.label}：{entry.idNumber}
+                                  </span>
+                                ))}
                               </td>
                               <td className="border border-themed px-2 py-2">
                                 {row.status === "missing"

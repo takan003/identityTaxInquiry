@@ -12,6 +12,7 @@ import {
   INQUIRY_BATCH_STATUS_LABELS,
   TAX_INQUIRY_STATUS_LABELS,
   defaultBatchName,
+  filledTaxIds,
   formatDateTime,
   fromDateTimeLocal,
   makeId,
@@ -937,9 +938,16 @@ export default function IdentityTaxInquiryAdminPage() {
                       <td className="border border-themed px-2 py-2">{row.seatNo || "—"}</td>
                       <td className="border border-themed text-t1 px-2 py-2">{row.studentName || "—"}</td>
                       <td className="border border-themed px-2 py-2">
-                        {summarizeSelections(row.identitySelections) ||
-                          row.identities.join("、") ||
-                          "—"}
+                        <span className="block">
+                          {summarizeSelections(row.identitySelections) ||
+                            row.identities.join("、") ||
+                            "—"}
+                        </span>
+                        {filledTaxIds(row).map((entry) => (
+                          <span key={entry.label} className="text-t2 block text-xs">
+                            {entry.label}：{entry.idNumber}
+                          </span>
+                        ))}
                       </td>
                       <td className="border border-themed px-2 py-2">
                         {row.status === "missing" ? "未填寫" : CONFIRMATION_STATUS_LABELS[row.status]}

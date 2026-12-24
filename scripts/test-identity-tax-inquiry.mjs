@@ -307,6 +307,30 @@ test("fields flagged to match tax filer ID must match the active tax subject", (
   assert.equal(guardianMismatch.ok, false);
 });
 
+test("filled tax IDs list only the subjects with an ID number", () => {
+  assert.deepEqual(
+    types.filledTaxIds({
+      father: { idNumber: "b123456789" },
+      mother: { idNumber: "" },
+      self: { idNumber: "D123456789" },
+      guardian: { idNumber: "   " },
+    }),
+    [
+      { label: "父", idNumber: "B123456789" },
+      { label: "本人", idNumber: "D123456789" },
+    ]
+  );
+  assert.deepEqual(
+    types.filledTaxIds({
+      father: { idNumber: "" },
+      mother: { idNumber: "" },
+      self: { idNumber: "" },
+      guardian: { idNumber: "" },
+    }),
+    []
+  );
+});
+
 test("only one identity option can be marked as the exclusive option", () => {
   const normalized = types.normalizeSettings({
     enabled: true,
