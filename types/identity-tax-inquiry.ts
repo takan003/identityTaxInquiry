@@ -85,6 +85,46 @@ export function benefitSummaryOf(
   return "";
 }
 
+function isParentDisabilityIdField(
+  option: Pick<IdentityOptionDef, "id" | "label">,
+  field: Pick<IdentityFieldDef, "id" | "label" | "type">
+): boolean {
+  if (field.type !== "text" || !field.label.includes("身分證")) return false;
+  const isDisabilityParentOption =
+    option.id === "disabled-parent" || option.label.includes("身心障礙人士子女");
+  return (
+    field.id === "parent-disability-id" ||
+    field.label.includes("持證者") ||
+    isDisabilityParentOption
+  );
+}
+
+/** 身心障礙人士子女的持證者身分證字號須與父或母至少一人相符 */
+export function parentDisabilityHolderError(
+  settings: Pick<IdentityTaxInquirySettings, "identityOptions">,
+  selections: IdentitySelection[],
+  father: ParentIdInfo,
+  mother: ParentIdInfo
+): string | null {
+  const parentIds = [father.idNumber, mother.idNumber]
+    .map((value) => value.trim().toUpperCase())
+    .filter(Boolean);
+  if (parentIds.length === 0) return null;
+  for (const selection of selections) {
+    const def = settings.identityOptions.find((option) => option.id === selection.optionId);
+    if (!def) continue;
+    for (const field of def.fields) {
+      if (!isParentDisabilityIdField(def, field)) continue;
+      const value = (selection.values[field.id]?.[0] ?? "").trim().toUpperCase();
+      if (!value) continue;
+      if (!parentIds.includes(value)) {
+        return `「${def.label}」${field.label}須與父或母的身分證字號相符`;
+      }
+    }
+  }
+  return null;
+}
+
 /** 是否有提供優待性質或項目說明（兩者皆無時不顯示 ? 圖示） */
 export function hasBenefitInfo(
   option: Pick<IdentityOptionDef, "benefitType" | "benefitAmount" | "benefitNote">
@@ -981,6 +1021,10 @@ export function parseRecordInput(
       }
       if (taxSubject === "guardian" && !isCompleteParent(guardian)) {
         return { ok: false, message: "請填寫監護人的身分證字號" };
+      }
+      if (taxSubject === "both" || taxSubject === "one") {
+        const holderError = parentDisabilityHolderError(settings, selections, father, mother);
+        if (holderError) return { ok: false, message: holderError };
       }
     }
   }

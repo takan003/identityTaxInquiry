@@ -14,7 +14,7 @@
   "author": {
     "author": "takan003",
     "authorUrl": "https://github.com/takan003",
-    "version": "0.1.45",
+    "version": "0.1.46",
     "releasedAt": "2026-12-24"
   },
   "provides": { "student": true, "parent": true, "staff": true, "admin": true },
@@ -67,6 +67,13 @@
   ],
   "hooks": [],
   "changelog": [
+    {
+      "version": "0.1.46",
+      "releasedAt": "2026-12-24",
+      "notes": [
+        "身心障礙人士子女的「持證者身分證字號」須與父或母至少一人的身分證字號相符，不符時提示並阻止送出（學生端與伺服器端皆檢查）。"
+      ]
+    },
     {
       "version": "0.1.45",
       "releasedAt": "2026-12-24",

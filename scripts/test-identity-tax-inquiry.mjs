@@ -206,6 +206,77 @@ test("duplicate parent ID numbers are rejected for both and one", () => {
   assert.equal(distinct.ok, true);
 });
 
+test("parent disability holder ID must match father or mother", () => {
+  const disabilitySettings = {
+    ...settings,
+    identityOptions: settings.identityOptions.map((option) =>
+      option.id === "disabled-parent" ? { ...option, taxInquiry: true } : option
+    ),
+  };
+  const selection = (holder) => [
+    {
+      optionId: "disabled-parent",
+      values: { "parent-disability-level": ["重度"], "parent-disability-id": [holder] },
+    },
+  ];
+  const mismatched = parseRecordInput(
+    input({
+      identitySelections: selection("A123456789"),
+      father: { idNumber: "B123456789" },
+      mother: { idNumber: "C123456789" },
+    }),
+    disabilitySettings,
+    "confirm"
+  );
+  assert.equal(mismatched.ok, false);
+  assert.match(mismatched.message, /須與父或母的身分證字號相符/);
+
+  for (const holder of ["B123456789", "C123456789"]) {
+    const matched = parseRecordInput(
+      input({
+        identitySelections: selection(holder),
+        father: { idNumber: "B123456789" },
+        mother: { idNumber: "C123456789" },
+      }),
+      disabilitySettings,
+      "confirm"
+    );
+    assert.equal(matched.ok, true);
+  }
+
+  const customSettings = {
+    identityOptions: [
+      {
+        id: "custom",
+        label: "身心障礙人士子女",
+        enabled: true,
+        taxInquiry: true,
+        exclusiveGroup: "",
+        fields: [
+          {
+            id: "holder",
+            type: "text",
+            label: "持證者身分證字號",
+            required: true,
+            options: [],
+          },
+        ],
+      },
+    ],
+  };
+  const customMismatch = parseRecordInput(
+    input({
+      identitySelections: [{ optionId: "custom", values: { holder: ["A123456789"] } }],
+      father: { idNumber: "B123456789" },
+      mother: { idNumber: "C123456789" },
+    }),
+    customSettings,
+    "confirm"
+  );
+  assert.equal(customMismatch.ok, false);
+  assert.match(customMismatch.message, /持證者身分證字號須與父或母/);
+});
+
 test("inquiry targets normalize to default whole school and match union scopes", () => {
   assert.deepEqual(types.normalizeInquiryTargets(undefined), {
     allSchool: true,
