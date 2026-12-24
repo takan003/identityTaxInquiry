@@ -139,7 +139,7 @@ export default function IdentityTaxInquiryStudentPage() {
             if (field.label.includes("身分證") && values[0] && !isValidIdNumber(values[0])) {
               setToast({
                 kind: "error",
-                text: `「${def.label}」${field.label}格式不正確（例：A123456789）`,
+                text: `「${def.label}」${field.label}須為有效的中華民國國民身分證字號（例：A123456789）`,
               });
               return;
             }
@@ -148,7 +148,10 @@ export default function IdentityTaxInquiryStudentPage() {
       }
       for (const parent of [father, mother, self, guardian]) {
         if (parent.idNumber && !isValidIdNumber(parent.idNumber)) {
-          setToast({ kind: "error", text: "身分證字號格式不正確（例：A123456789）" });
+          setToast({
+            kind: "error",
+            text: "財稅查調對象須填寫有效的中華民國國民身分證字號（例：A123456789）",
+          });
           return;
         }
       }
@@ -605,7 +608,7 @@ export default function IdentityTaxInquiryStudentPage() {
         <section className="border-themed bg-card rounded-lg p-4">
           <h3 className="text-t1 mb-1 font-medium">財稅查調資料</h3>
           <p className="text-t3 mb-3 text-xs">
-            你勾選的身分別需要財稅查調，請依下方查調對象填寫身分證字號，不需填寫姓名。
+            你勾選的身分別需要財稅查調，請依下方查調對象填寫中華民國國民身分證字號（含檢核碼），不需填寫姓名。
           </p>
           {taxRequired && (
           <fieldset className="mb-3">

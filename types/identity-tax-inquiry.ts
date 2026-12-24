@@ -830,9 +830,50 @@ export function summarizeSelections(selections: IdentitySelection[]): string {
     .join("、");
 }
 
-/** 中華民國身分證字號格式（1 英文字母＋1 或 2＋8 碼數字） */
+const ID_LETTER_VALUES: Record<string, number> = {
+  A: 10,
+  B: 11,
+  C: 12,
+  D: 13,
+  E: 14,
+  F: 15,
+  G: 16,
+  H: 17,
+  I: 34,
+  J: 18,
+  K: 19,
+  L: 20,
+  M: 21,
+  N: 22,
+  O: 35,
+  P: 23,
+  Q: 24,
+  R: 25,
+  S: 26,
+  T: 27,
+  U: 28,
+  V: 29,
+  W: 32,
+  X: 30,
+  Y: 31,
+  Z: 33,
+};
+
+/**
+ * 中華民國國民身分證字號檢核：
+ * 1 碼英文字母＋性別碼（1 男／2 女）＋8 碼數字，含最後 1 碼檢核碼。
+ */
 export function isValidIdNumber(value: string): boolean {
-  return /^[A-Z][12]\d{8}$/.test(value.trim().toUpperCase());
+  const text = value.trim().toUpperCase();
+  if (!/^[A-Z][12]\d{8}$/.test(text)) return false;
+  const letterValue = ID_LETTER_VALUES[text[0]];
+  if (!letterValue) return false;
+  let sum = Math.floor(letterValue / 10) + (letterValue % 10) * 9;
+  for (let i = 1; i <= 8; i++) {
+    sum += Number(text[i]) * (9 - i);
+  }
+  sum += Number(text[9]);
+  return sum % 10 === 0;
 }
 
 /** 顯示用遮蔽：保留首字母與末 3 碼 */
@@ -923,7 +964,10 @@ function parseSelectionFields(
         return { ok: false, message: `「${def.label}」請填寫${field.label}` };
       }
       if (field.label.includes("身分證") && text && !isValidIdNumber(text)) {
-        return { ok: false, message: `「${def.label}」${field.label}格式不正確（例：A123456789）` };
+        return {
+          ok: false,
+          message: `「${def.label}」${field.label}須為有效的中華民國國民身分證字號（例：A123456789）`,
+        };
       }
       values[field.id] = text ? [text] : [];
       continue;
@@ -1024,7 +1068,10 @@ export function parseRecordInput(
   const guardian = readParentInfo(data.guardian);
   for (const parent of [father, mother, self, guardian]) {
     if (parent.idNumber && !isValidIdNumber(parent.idNumber)) {
-      return { ok: false, message: "身分證字號格式不正確（例：A123456789）" };
+      return {
+        ok: false,
+        message: "財稅查調對象須填寫有效的中華民國國民身分證字號（例：A123456789）",
+      };
     }
   }
 

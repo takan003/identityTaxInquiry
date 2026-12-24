@@ -14,7 +14,7 @@
   "author": {
     "author": "takan003",
     "authorUrl": "https://github.com/takan003",
-    "version": "0.1.49",
+    "version": "0.1.50",
     "releasedAt": "2026-12-24"
   },
   "provides": { "student": true, "parent": true, "staff": true, "admin": true },
@@ -67,6 +67,13 @@
   ],
   "hooks": [],
   "changelog": [
+    {
+      "version": "0.1.50",
+      "releasedAt": "2026-12-24",
+      "notes": [
+        "財稅查調與身分證字號欄位改為完整檢核中華民國國民身分證字號（英文字母對照、性別碼 1／2 與檢核碼），無效證號會提示並阻止送出（學生端與伺服器端皆檢查）。"
+      ]
+    },
     {
       "version": "0.1.49",
       "releasedAt": "2026-12-24",

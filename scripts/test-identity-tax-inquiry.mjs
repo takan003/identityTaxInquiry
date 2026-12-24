@@ -35,7 +35,7 @@ const {
 const now = 1_800_000_000_000;
 const settings = { ...DEFAULT_IDENTITY_TAX_INQUIRY_SETTINGS, openAt: now - 1000, closeAt: null };
 const person = { idNumber: "A123456789" };
-const motherPerson = { idNumber: "B223456789" };
+const motherPerson = { idNumber: "B223456782" };
 
 function input(overrides = {}) {
   return {
@@ -132,6 +132,34 @@ test("malformed ID numbers are still rejected for drafts and confirmations", () 
       parseRecordInput(input({ father: { idNumber: "bad" } }), settings, mode).ok,
       false
     );
+  }
+});
+
+test("ID numbers must pass the Taiwan national ID checksum", () => {
+  for (const valid of ["A123456789", "a123456789", "B223456782", "C123456781", "Z123456780"]) {
+    assert.equal(types.isValidIdNumber(valid), true, valid);
+  }
+  for (const invalid of [
+    "A123456788",
+    "A123456780",
+    "B223456789",
+    "A323456789",
+    "A823456789",
+    "A12345678",
+    "A1234567890",
+    "AB23456789",
+    "",
+  ]) {
+    assert.equal(types.isValidIdNumber(invalid), false, invalid);
+  }
+  for (const mode of ["draft", "confirm"]) {
+    const badChecksum = parseRecordInput(
+      input({ taxSubject: "both", father: { idNumber: "A123456780" } }),
+      settings,
+      mode
+    );
+    assert.equal(badChecksum.ok, false);
+    assert.match(badChecksum.message, /中華民國國民身分證字號/);
   }
 });
 
@@ -234,8 +262,8 @@ test("fields flagged to match tax filer ID must match the active tax subject", (
   const mismatched = parseRecordInput(
     input({
       identitySelections: selection("A123456789"),
-      father: { idNumber: "B123456789" },
-      mother: { idNumber: "C123456789" },
+      father: { idNumber: "B123456780" },
+      mother: { idNumber: "C123456781" },
     }),
     flagged,
     "confirm"
@@ -243,12 +271,12 @@ test("fields flagged to match tax filer ID must match the active tax subject", (
   assert.equal(mismatched.ok, false);
   assert.match(mismatched.message, /須與財稅查調者的身分證字號相符/);
 
-  for (const holder of ["B123456789", "C123456789"]) {
+  for (const holder of ["B123456780", "C123456781"]) {
     const matched = parseRecordInput(
       input({
         identitySelections: selection(holder),
-        father: { idNumber: "B123456789" },
-        mother: { idNumber: "C123456789" },
+        father: { idNumber: "B123456780" },
+        mother: { idNumber: "C123456781" },
       }),
       flagged,
       "confirm"
@@ -260,8 +288,8 @@ test("fields flagged to match tax filer ID must match the active tax subject", (
   const unflagged = parseRecordInput(
     input({
       identitySelections: selection("A123456789"),
-      father: { idNumber: "B123456789" },
-      mother: { idNumber: "C123456789" },
+      father: { idNumber: "B123456780" },
+      mother: { idNumber: "C123456781" },
     }),
     makeSettings(false),
     "confirm"
@@ -275,7 +303,7 @@ test("fields flagged to match tax filer ID must match the active tax subject", (
       identitySelections: selection("A123456789"),
       father: {},
       mother: {},
-      self: { idNumber: "D123456789" },
+      self: { idNumber: "D123456782" },
     }),
     flagged,
     "confirm"
@@ -284,10 +312,10 @@ test("fields flagged to match tax filer ID must match the active tax subject", (
   const selfMatched = parseRecordInput(
     input({
       taxSubject: "self",
-      identitySelections: selection("D123456789"),
+      identitySelections: selection("D123456782"),
       father: {},
       mother: {},
-      self: { idNumber: "D123456789" },
+      self: { idNumber: "D123456782" },
     }),
     flagged,
     "confirm"
@@ -299,7 +327,7 @@ test("fields flagged to match tax filer ID must match the active tax subject", (
       identitySelections: selection("A123456789"),
       father: {},
       mother: {},
-      guardian: { idNumber: "E123456789" },
+      guardian: { idNumber: "E123456783" },
     }),
     flagged,
     "confirm"
@@ -310,14 +338,14 @@ test("fields flagged to match tax filer ID must match the active tax subject", (
 test("filled tax IDs list only the subjects with an ID number", () => {
   assert.deepEqual(
     types.filledTaxIds({
-      father: { idNumber: "b123456789" },
+      father: { idNumber: "b123456780" },
       mother: { idNumber: "" },
-      self: { idNumber: "D123456789" },
+      self: { idNumber: "D123456782" },
       guardian: { idNumber: "   " },
     }),
     [
-      { label: "父", idNumber: "B123456789" },
-      { label: "本人", idNumber: "D123456789" },
+      { label: "父", idNumber: "B123456780" },
+      { label: "本人", idNumber: "D123456782" },
     ]
   );
   assert.deepEqual(
