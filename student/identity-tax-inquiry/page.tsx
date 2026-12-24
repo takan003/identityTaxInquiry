@@ -378,6 +378,7 @@ export default function IdentityTaxInquiryStudentPage() {
                 {showBenefitInfo && (
                   <details
                     className="min-w-0"
+                    style={{ border: "none", borderRadius: 0, padding: 0 }}
                     open={benefitOpen}
                     onToggle={(event) => {
                       const isOpen = event.currentTarget.open;

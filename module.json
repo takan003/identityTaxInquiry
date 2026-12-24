@@ -14,7 +14,7 @@
   "author": {
     "author": "takan003",
     "authorUrl": "https://github.com/takan003",
-    "version": "0.1.41",
+    "version": "0.1.42",
     "releasedAt": "2026-12-24"
   },
   "provides": { "student": true, "parent": true, "staff": true, "admin": true },
@@ -66,6 +66,13 @@
   ],
   "hooks": [],
   "changelog": [
+    {
+      "version": "0.1.42",
+      "releasedAt": "2026-12-24",
+      "notes": [
+        "修正學生端身分別 ? 圖示展開時出現外框的問題。"
+      ]
+    },
     {
       "version": "0.1.41",
       "releasedAt": "2026-12-24",
