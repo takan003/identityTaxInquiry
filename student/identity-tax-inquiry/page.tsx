@@ -26,7 +26,7 @@ import {
   formatDateTime,
   isValidIdNumber,
   needsTaxInquiry,
-  parentDisabilityHolderError,
+  taxIdMatchFieldError,
   type IdentityOptionDef,
   type IdentitySelection,
   type IdentityTaxInquiryRecord,
@@ -179,12 +179,15 @@ export default function IdentityTaxInquiryStudentPage() {
           setToast({ kind: "error", text: "父、母的身分證字號不可相同，請確認是否填錯" });
           return;
         }
-        if (taxSubject === "both" || taxSubject === "one") {
-          const holderError = parentDisabilityHolderError(settings, selections, father, mother);
-          if (holderError) {
-            setToast({ kind: "error", text: holderError });
-            return;
-          }
+        const taxIdError = taxIdMatchFieldError(settings, selections, taxSubject, {
+          father,
+          mother,
+          self,
+          guardian,
+        });
+        if (taxIdError) {
+          setToast({ kind: "error", text: taxIdError });
+          return;
         }
       }
       if (!consentGiven) {

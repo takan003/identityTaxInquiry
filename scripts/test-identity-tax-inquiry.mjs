@@ -206,49 +206,12 @@ test("duplicate parent ID numbers are rejected for both and one", () => {
   assert.equal(distinct.ok, true);
 });
 
-test("parent disability holder ID must match father or mother", () => {
-  const disabilitySettings = {
-    ...settings,
-    identityOptions: settings.identityOptions.map((option) =>
-      option.id === "disabled-parent" ? { ...option, taxInquiry: true } : option
-    ),
-  };
-  const selection = (holder) => [
-    {
-      optionId: "disabled-parent",
-      values: { "parent-disability-level": ["重度"], "parent-disability-id": [holder] },
-    },
-  ];
-  const mismatched = parseRecordInput(
-    input({
-      identitySelections: selection("A123456789"),
-      father: { idNumber: "B123456789" },
-      mother: { idNumber: "C123456789" },
-    }),
-    disabilitySettings,
-    "confirm"
-  );
-  assert.equal(mismatched.ok, false);
-  assert.match(mismatched.message, /須與父或母的身分證字號相符/);
-
-  for (const holder of ["B123456789", "C123456789"]) {
-    const matched = parseRecordInput(
-      input({
-        identitySelections: selection(holder),
-        father: { idNumber: "B123456789" },
-        mother: { idNumber: "C123456789" },
-      }),
-      disabilitySettings,
-      "confirm"
-    );
-    assert.equal(matched.ok, true);
-  }
-
-  const customSettings = {
+test("fields flagged to match tax filer ID must match the active tax subject", () => {
+  const makeSettings = (matchTaxId) => ({
     identityOptions: [
       {
         id: "custom",
-        label: "身心障礙人士子女",
+        label: "自訂身分別",
         enabled: true,
         taxInquiry: true,
         exclusiveGroup: "",
@@ -258,23 +221,90 @@ test("parent disability holder ID must match father or mother", () => {
             type: "text",
             label: "持證者身分證字號",
             required: true,
+            matchTaxId,
             options: [],
           },
         ],
       },
     ],
-  };
-  const customMismatch = parseRecordInput(
+  });
+  const selection = (holder) => [{ optionId: "custom", values: { holder: [holder] } }];
+  const flagged = makeSettings(true);
+
+  const mismatched = parseRecordInput(
     input({
-      identitySelections: [{ optionId: "custom", values: { holder: ["A123456789"] } }],
+      identitySelections: selection("A123456789"),
       father: { idNumber: "B123456789" },
       mother: { idNumber: "C123456789" },
     }),
-    customSettings,
+    flagged,
     "confirm"
   );
-  assert.equal(customMismatch.ok, false);
-  assert.match(customMismatch.message, /持證者身分證字號須與父或母/);
+  assert.equal(mismatched.ok, false);
+  assert.match(mismatched.message, /須與財稅查調者的身分證字號相符/);
+
+  for (const holder of ["B123456789", "C123456789"]) {
+    const matched = parseRecordInput(
+      input({
+        identitySelections: selection(holder),
+        father: { idNumber: "B123456789" },
+        mother: { idNumber: "C123456789" },
+      }),
+      flagged,
+      "confirm"
+    );
+    assert.equal(matched.ok, true);
+  }
+
+  // 未勾選檢核旗標時，即使欄位標籤叫「持證者身分證字號」也不特別檢核
+  const unflagged = parseRecordInput(
+    input({
+      identitySelections: selection("A123456789"),
+      father: { idNumber: "B123456789" },
+      mother: { idNumber: "C123456789" },
+    }),
+    makeSettings(false),
+    "confirm"
+  );
+  assert.equal(unflagged.ok, true);
+
+  // 查調對象為本人或監護人時，比對該查調對象的證號
+  const selfMismatch = parseRecordInput(
+    input({
+      taxSubject: "self",
+      identitySelections: selection("A123456789"),
+      father: {},
+      mother: {},
+      self: { idNumber: "D123456789" },
+    }),
+    flagged,
+    "confirm"
+  );
+  assert.equal(selfMismatch.ok, false);
+  const selfMatched = parseRecordInput(
+    input({
+      taxSubject: "self",
+      identitySelections: selection("D123456789"),
+      father: {},
+      mother: {},
+      self: { idNumber: "D123456789" },
+    }),
+    flagged,
+    "confirm"
+  );
+  assert.equal(selfMatched.ok, true);
+  const guardianMismatch = parseRecordInput(
+    input({
+      taxSubject: "guardian",
+      identitySelections: selection("A123456789"),
+      father: {},
+      mother: {},
+      guardian: { idNumber: "E123456789" },
+    }),
+    flagged,
+    "confirm"
+  );
+  assert.equal(guardianMismatch.ok, false);
 });
 
 test("only one identity option can be marked as the exclusive option", () => {

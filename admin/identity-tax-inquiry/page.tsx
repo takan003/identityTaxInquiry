@@ -402,6 +402,7 @@ export default function IdentityTaxInquiryAdminPage() {
           type: "select",
           label: "新選項",
           required: false,
+          matchTaxId: false,
           options: [],
         } satisfies IdentityFieldDef,
       ],
@@ -619,11 +620,13 @@ export default function IdentityTaxInquiryAdminPage() {
                     className="input-theme rounded px-3 py-2 text-sm"
                     value={field.type}
                     aria-label="進階選項型態"
-                    onChange={(event) =>
+                    onChange={(event) => {
+                      const nextType = event.target.value as IdentityFieldDef["type"];
                       updateField(option.id, field.id, {
-                        type: event.target.value as IdentityFieldDef["type"],
-                      })
-                    }
+                        type: nextType,
+                        matchTaxId: nextType === "text" ? field.matchTaxId === true : false,
+                      });
+                    }}
                   >
                     <option value="select">下拉單選</option>
                     <option value="checkbox">勾選</option>
@@ -647,6 +650,18 @@ export default function IdentityTaxInquiryAdminPage() {
                     刪除
                   </button>
                 </div>
+                {option.taxInquiry && field.type === "text" && (
+                  <label className="text-t2 mt-2 flex items-start gap-2 text-xs">
+                    <input
+                      type="checkbox"
+                      checked={field.matchTaxId === true}
+                      onChange={(event) =>
+                        updateField(option.id, field.id, { matchTaxId: event.target.checked })
+                      }
+                    />
+                    利用此欄檢核與財稅查調者的身分證字號是否相符
+                  </label>
+                )}
                 {field.type !== "text" && (
                   <div className="mt-1 space-y-1">
                     <span className="text-t3 block text-xs">

@@ -36,6 +36,8 @@ export interface IdentityFieldDef {
   label: string;
   /** 送出確認時是否必填 */
   required: boolean;
+  /** 文字欄位是否檢核與財稅查調者的身分證字號相符（僅 text 且所屬身分別需財稅查調時有效） */
+  matchTaxId?: boolean;
   /** select＝選項清單；checkbox＝可勾選項目（僅 1 個即為單一勾選）；text＝不使用 */
   options: IdentityFieldOption[];
 }
@@ -87,40 +89,48 @@ export function benefitSummaryOf(
   return "";
 }
 
-function isParentDisabilityIdField(
-  option: Pick<IdentityOptionDef, "id" | "label">,
-  field: Pick<IdentityFieldDef, "id" | "label" | "type">
-): boolean {
-  if (field.type !== "text" || !field.label.includes("身分證")) return false;
-  const isDisabilityParentOption =
-    option.id === "disabled-parent" || option.label.includes("身心障礙人士子女");
-  return (
-    field.id === "parent-disability-id" ||
-    field.label.includes("持證者") ||
-    isDisabilityParentOption
-  );
+/** 依查調對象取目前有效的財稅查調者身分證字號 */
+function inquirySubjectIds(
+  taxSubject: TaxSubject,
+  info: {
+    father: ParentIdInfo;
+    mother: ParentIdInfo;
+    self: ParentIdInfo;
+    guardian: ParentIdInfo;
+  }
+): string[] {
+  const list =
+    taxSubject === "self"
+      ? [info.self.idNumber]
+      : taxSubject === "guardian"
+        ? [info.guardian.idNumber]
+        : [info.father.idNumber, info.mother.idNumber];
+  return list.map((value) => value.trim().toUpperCase()).filter(Boolean);
 }
 
-/** 身心障礙人士子女的持證者身分證字號須與父或母至少一人相符 */
-export function parentDisabilityHolderError(
+/** 標記為需與查調者證號比對的文字欄位，須與目前查調對象至少一人的身分證字號相符 */
+export function taxIdMatchFieldError(
   settings: Pick<IdentityTaxInquirySettings, "identityOptions">,
   selections: IdentitySelection[],
-  father: ParentIdInfo,
-  mother: ParentIdInfo
+  taxSubject: TaxSubject,
+  info: {
+    father: ParentIdInfo;
+    mother: ParentIdInfo;
+    self: ParentIdInfo;
+    guardian: ParentIdInfo;
+  }
 ): string | null {
-  const parentIds = [father.idNumber, mother.idNumber]
-    .map((value) => value.trim().toUpperCase())
-    .filter(Boolean);
-  if (parentIds.length === 0) return null;
+  const subjectIds = inquirySubjectIds(taxSubject, info);
+  if (subjectIds.length === 0) return null;
   for (const selection of selections) {
     const def = settings.identityOptions.find((option) => option.id === selection.optionId);
-    if (!def) continue;
+    if (!def || !def.taxInquiry) continue;
     for (const field of def.fields) {
-      if (!isParentDisabilityIdField(def, field)) continue;
+      if (field.type !== "text" || field.matchTaxId !== true) continue;
       const value = (selection.values[field.id]?.[0] ?? "").trim().toUpperCase();
       if (!value) continue;
-      if (!parentIds.includes(value)) {
-        return `「${def.label}」${field.label}須與父或母的身分證字號相符`;
+      if (!subjectIds.includes(value)) {
+        return `「${def.label}」${field.label}須與財稅查調者的身分證字號相符`;
       }
     }
   }
@@ -576,6 +586,7 @@ function normalizeField(raw: unknown, index: number): IdentityFieldDef | null {
     type,
     label,
     required: data.required === true,
+    matchTaxId: type === "text" && data.matchTaxId === true,
     options: type === "text" ? [] : normalizeFieldOptions(data.options),
   };
 }
@@ -1045,10 +1056,13 @@ export function parseRecordInput(
       if (taxSubject === "guardian" && !isCompleteParent(guardian)) {
         return { ok: false, message: "請填寫監護人的身分證字號" };
       }
-      if (taxSubject === "both" || taxSubject === "one") {
-        const holderError = parentDisabilityHolderError(settings, selections, father, mother);
-        if (holderError) return { ok: false, message: holderError };
-      }
+      const taxIdError = taxIdMatchFieldError(settings, selections, taxSubject, {
+        father,
+        mother,
+        self,
+        guardian,
+      });
+      if (taxIdError) return { ok: false, message: taxIdError };
     }
   }
 

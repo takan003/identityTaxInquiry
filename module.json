@@ -14,7 +14,7 @@
   "author": {
     "author": "takan003",
     "authorUrl": "https://github.com/takan003",
-    "version": "0.1.47",
+    "version": "0.1.48",
     "releasedAt": "2026-12-24"
   },
   "provides": { "student": true, "parent": true, "staff": true, "admin": true },
@@ -67,6 +67,14 @@
   ],
   "hooks": [],
   "changelog": [
+    {
+      "version": "0.1.48",
+      "releasedAt": "2026-12-24",
+      "notes": [
+        "管理規則的進階選項：所屬身分別勾選「需財稅查調」且選項型態為「文字」時，標題下方新增「利用此欄檢核與財稅查調者的身分證字號是否相符」可勾選。",
+        "學生端改依此欄位設定檢核（不再以欄位名稱「持證者身分證字號」判斷），填入的證號須與目前財稅查調對象的身分證字號相符。"
+      ]
+    },
     {
       "version": "0.1.47",
       "releasedAt": "2026-12-24",
