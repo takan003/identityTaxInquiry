@@ -415,7 +415,7 @@ export default function IdentityTaxInquiryStudentPage() {
                 )}
                 </div>
                 {benefitOpen && showBenefitInfo && (
-                  <div className="text-t2 mt-2 space-y-1 text-xs">
+                  <div className="border-themed bg-surface text-t2 mt-2 space-y-1 rounded-md border p-3 text-sm">
                     {benefitText && (
                       <p>
                         <span className="text-t3">優待性質：</span>

@@ -14,7 +14,7 @@
   "author": {
     "author": "takan003",
     "authorUrl": "https://github.com/takan003",
-    "version": "0.1.42",
+    "version": "0.1.43",
     "releasedAt": "2026-12-24"
   },
   "provides": { "student": true, "parent": true, "staff": true, "admin": true },
@@ -66,6 +66,13 @@
   ],
   "hooks": [],
   "changelog": [
+    {
+      "version": "0.1.43",
+      "releasedAt": "2026-12-24",
+      "notes": [
+        "學生端身分別 ? 展開後的優待性質與項目說明區塊，改為類似實施說明的外框樣式；? 圖示本身維持無外框。"
+      ]
+    },
     {
       "version": "0.1.42",
       "releasedAt": "2026-12-24",
