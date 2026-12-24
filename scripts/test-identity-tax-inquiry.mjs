@@ -190,6 +190,41 @@ test("benefit summary formats type, amount and empty fallback", () => {
   assert.equal(types.hasBenefitInfo({ benefitType: "", benefitAmount: null, benefitNote: "說明" }), true);
 });
 
+test("admin can clear a student's confirmation record", async () => {
+  const { lib, docs } = batchFixture();
+  const missing = await lib.clearStudentRecord({ period: "115-1", studentUid: "u1" });
+  assert.equal(missing.ok, false);
+  assert.equal(missing.status, 404);
+
+  const id = lib.recordDocId("115-1", "u1");
+  docs.set(id, {
+    id,
+    period: "115-1",
+    studentUid: "u1",
+    studentName: "王小明",
+    grade: "1",
+    classCode: "101",
+    className: "101",
+    identities: ["低收入戶"],
+    identitySelections: [],
+    taxSubject: "both",
+    father: { idNumber: "" },
+    mother: { idNumber: "" },
+    self: { idNumber: "" },
+    guardian: { idNumber: "" },
+    note: "",
+    status: "confirmed",
+    confirmedAt: now,
+    taxInquiry: { required: false, status: "none", note: "", updatedBy: "", updatedByName: "", updatedAt: 0 },
+    updatedAt: now,
+  });
+  const cleared = await lib.clearStudentRecord({ period: "115-1", studentUid: "u1" });
+  assert.equal(cleared.ok, true);
+  assert.equal(cleared.record.studentName, "王小明");
+  assert.equal(docs.has(id), false);
+  assert.equal(await lib.getRecord("115-1", "u1"), null);
+});
+
 test("inquiry batch names normalize and default names increment", () => {
   assert.equal(types.normalizeBatchName("  第1次查調  "), "第1次查調");
   assert.equal(types.normalizeBatchName("x".repeat(types.BATCH_NAME_MAX + 10)).length, types.BATCH_NAME_MAX);

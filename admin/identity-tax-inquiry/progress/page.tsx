@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import RevealListCard from "@/components/RevealListCard";
+import Toast, { type ToastMessage } from "@/components/Toast";
 import { useDataSaver } from "@/lib/data-saver";
 import {
   CONFIRMATION_STATUS_LABELS,
@@ -97,6 +98,9 @@ export default function IdentityTaxInquiryProgressPage() {
     stats: InquiryStats;
   } | null>(null);
   const [page, setPage] = useState(1);
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+  const [clearTarget, setClearTarget] = useState<InquiryRow | null>(null);
+  const [clearing, setClearing] = useState(false);
 
   /** 年級／班級清單（只讀學校設定，不讀學生名冊） */
   useEffect(() => {
@@ -219,6 +223,36 @@ export default function IdentityTaxInquiryProgressPage() {
     setScope(next);
     setProgress(null);
     setPage(1);
+  };
+
+  const clearStudentRecord = async () => {
+    if (!clearTarget || clearing) return;
+    setClearing(true);
+    try {
+      const response = await fetch("/api/admin/identity-tax-inquiry", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "record:clear",
+          studentUid: clearTarget.studentUid,
+        }),
+      });
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data?.success) {
+        setToast({ kind: "error", text: data?.message || "清空學生紀錄失敗" });
+        return;
+      }
+      setClearTarget(null);
+      setProgress(null);
+      setPage(1);
+      setCountNonce((value) => value + 1);
+      setLoadNonce((value) => value + 1);
+      setToast({ kind: "success", text: data.message || "已清空學生紀錄" });
+    } catch {
+      setToast({ kind: "error", text: "清空學生紀錄失敗" });
+    } finally {
+      setClearing(false);
+    }
   };
 
   return (
@@ -403,7 +437,7 @@ export default function IdentityTaxInquiryProgressPage() {
                 ) : (
                   <>
                     <div className="overflow-x-auto">
-                      <table className="border-themed w-full min-w-[720px] border-collapse text-sm">
+                      <table className="border-themed w-full min-w-[820px] border-collapse text-sm">
                         <thead>
                           <tr className="bg-surface text-t2">
                             <th className="border border-themed px-2 py-2 text-left">班級</th>
@@ -413,6 +447,7 @@ export default function IdentityTaxInquiryProgressPage() {
                             <th className="border border-themed px-2 py-2 text-left">確認</th>
                             <th className="border border-themed px-2 py-2 text-left">財稅查調</th>
                             <th className="border border-themed px-2 py-2 text-left">更新</th>
+                            <th className="border border-themed px-2 py-2 text-left">操作</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -442,6 +477,20 @@ export default function IdentityTaxInquiryProgressPage() {
                               </td>
                               <td className="border border-themed px-2 py-2 text-xs">
                                 {formatDateTime(row.updatedAt || null)}
+                              </td>
+                              <td className="border border-themed px-2 py-2">
+                                {row.status !== "missing" ? (
+                                  <button
+                                    type="button"
+                                    className="btn-danger rounded px-2 py-1 text-xs disabled:opacity-50"
+                                    disabled={clearing}
+                                    onClick={() => setClearTarget(row)}
+                                  >
+                                    清空紀錄
+                                  </button>
+                                ) : (
+                                  <span className="text-t3">—</span>
+                                )}
                               </td>
                             </tr>
                           ))}
@@ -478,6 +527,85 @@ export default function IdentityTaxInquiryProgressPage() {
           )}
         </>
       )}
+      <Toast message={toast} onClose={() => setToast(null)} />
+      {clearTarget && (
+        <ClearRecordDialog
+          row={clearTarget}
+          clearing={clearing}
+          onCancel={() => {
+            if (!clearing) setClearTarget(null);
+          }}
+          onConfirm={() => void clearStudentRecord()}
+        />
+      )}
     </div>
+  );
+}
+
+function ClearRecordDialog({
+  row,
+  clearing,
+  onCancel,
+  onConfirm,
+}: {
+  row: InquiryRow;
+  clearing: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    dialog?.showModal();
+    return () => dialog?.close();
+  }, []);
+
+  const studentLabel =
+    [row.className || row.classCode, row.seatNo ? `${row.seatNo} 號` : "", row.studentName]
+      .filter(Boolean)
+      .join(" ") || row.studentUid;
+
+  return (
+    <dialog
+      ref={dialogRef}
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby="clear-record-dialog-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!clearing) onCancel();
+      }}
+      className="border-themed bg-card text-t1 max-w-md overflow-y-auto rounded-lg border p-4 shadow-lg"
+      style={{ margin: "auto", width: "calc(100% - 2rem)" }}
+    >
+      <h2 id="clear-record-dialog-title" className="text-base font-bold">
+        清空學生紀錄
+      </h2>
+      <p className="text-t2 mt-2 text-sm">
+        確定要清空「{studentLabel}」的確認紀錄嗎？
+      </p>
+      <p className="text-t3 mt-1 text-xs">
+        清空後學生的註冊身分、財稅查調資料與確認狀態都會清除，需重新填寫；此動作無法復原。
+      </p>
+      <div className="mt-4 flex flex-wrap justify-end gap-2">
+        <button
+          type="button"
+          className="btn-theme rounded px-4 py-2 text-sm disabled:opacity-50"
+          onClick={onCancel}
+          disabled={clearing}
+        >
+          取消
+        </button>
+        <button
+          type="button"
+          className="btn-danger rounded px-4 py-2 text-sm disabled:opacity-50"
+          onClick={onConfirm}
+          disabled={clearing}
+        >
+          {clearing ? "處理中…" : "清空紀錄"}
+        </button>
+      </div>
+    </dialog>
   );
 }

@@ -10,6 +10,7 @@ import {
   buildInquiryCsv,
   buildInquiryRows,
   buildProgressRows,
+  clearStudentRecord,
   countProgressRows,
   createInquiryBatch,
   deleteInquiryBatch,
@@ -283,6 +284,37 @@ export async function POST(request: NextRequest) {
 
     const actorName = session.displayName || session.account || "";
     const action = typeof body.action === "string" ? body.action : "";
+    if (action === "record:clear") {
+      const studentUid = typeof body.studentUid === "string" ? body.studentUid.trim() : "";
+      if (!studentUid || studentUid.length > 128 || studentUid.includes("/")) {
+        return NextResponse.json(
+          { success: false, message: "缺少或無效的學生編號" },
+          { status: 400, headers: noStore }
+        );
+      }
+      const periodInfo = await getCurrentPeriod();
+      const result = await clearStudentRecord({
+        period: periodLabelOf(periodInfo),
+        studentUid,
+      });
+      if (!result.ok) {
+        return NextResponse.json(
+          { success: false, message: result.message },
+          { status: result.status, headers: noStore }
+        );
+      }
+      await logActivity({
+        userId: session.uid,
+        role: session.role,
+        action: "identity_tax_inquiry_record_cleared",
+        ip: getClientIp(request),
+        details: `清空學生確認紀錄：${result.record.studentName}（${result.record.className || result.record.classCode}）`,
+      });
+      return NextResponse.json(
+        { success: true, message: "已清空學生紀錄" },
+        { headers: noStore }
+      );
+    }
     if (action.startsWith("batch:")) {
       const id = typeof body.id === "string" ? body.id.trim() : "";
       if (action === "batch:create") {

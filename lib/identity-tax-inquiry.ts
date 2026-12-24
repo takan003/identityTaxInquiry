@@ -449,6 +449,22 @@ export async function saveStudentRecord(input: {
   return { ok: true, record };
 }
 
+export type ClearStudentRecordResult =
+  | { ok: true; record: IdentityTaxInquiryRecord }
+  | { ok: false; status: 404; message: string };
+
+/** 管理員清空學生某學期的確認紀錄（刪除紀錄文件並失效快取） */
+export async function clearStudentRecord(input: {
+  period: string;
+  studentUid: string;
+}): Promise<ClearStudentRecordResult> {
+  const record = await getRecord(input.period, input.studentUid);
+  if (!record) return { ok: false, status: 404, message: "查無此學生的確認紀錄" };
+  await recordsRef().doc(record.id).delete();
+  invalidateReadCache(CACHE_PREFIX);
+  return { ok: true, record };
+}
+
 export type UpdateTaxInquiryResult =
   | { ok: true; record: IdentityTaxInquiryRecord }
   | { ok: false; status: 403 | 404 | 409; message: string };
