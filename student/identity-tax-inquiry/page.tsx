@@ -52,6 +52,7 @@ export default function IdentityTaxInquiryStudentPage() {
   const [saving, setSaving] = useState<"draft" | "confirm" | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [showConsent, setShowConsent] = useState(false);
+  const [openBenefitIds, setOpenBenefitIds] = useState<string[]>([]);
 
   const [selections, setSelections] = useState<IdentitySelection[]>([]);
   const [taxSubject, setTaxSubject] = useState<TaxSubject>("both");
@@ -355,6 +356,7 @@ export default function IdentityTaxInquiryStudentPage() {
             const benefitText = benefitSummaryOf(option);
             const benefitNote = option.benefitNote?.trim() ?? "";
             const showBenefitInfo = hasBenefitInfo(option);
+            const benefitOpen = openBenefitIds.includes(option.id);
             return (
               <div
                 key={option.id}
@@ -374,7 +376,20 @@ export default function IdentityTaxInquiryStudentPage() {
                   )}
                 </label>
                 {showBenefitInfo && (
-                  <details className="min-w-0 flex-1">
+                  <details
+                    className="min-w-0"
+                    open={benefitOpen}
+                    onToggle={(event) => {
+                      const isOpen = event.currentTarget.open;
+                      setOpenBenefitIds((prev) =>
+                        isOpen
+                          ? prev.includes(option.id)
+                            ? prev
+                            : [...prev, option.id]
+                          : prev.filter((id) => id !== option.id)
+                      );
+                    }}
+                  >
                     <summary
                       className="text-t3 inline-flex cursor-pointer list-none items-center rounded p-1"
                       aria-label={`${option.label}的優待性質與項目說明`}
@@ -395,20 +410,28 @@ export default function IdentityTaxInquiryStudentPage() {
                         <circle cx="12" cy="17" r="0.9" fill="currentColor" stroke="none" />
                       </svg>
                     </summary>
-                    <div className="text-t2 mt-1 space-y-1 text-xs">
+                  </details>
+                )}
+                </div>
+                {benefitOpen && showBenefitInfo && (
+                  <div className="text-t2 mt-2 space-y-1 text-xs">
+                    {benefitText && (
                       <p>
                         <span className="text-t3">優待性質：</span>
                         {benefitText}
                       </p>
+                    )}
+                    {benefitNote && (
                       <p>
                         <span className="text-t3">項目說明：</span>
-                        {benefitNote || "未提供"}
+                        {benefitNote}
                       </p>
-                    </div>
-                  </details>
+                    )}
+                  </div>
                 )}
-                {checked &&
-                  option.fields.map((field) => {
+                {checked && option.fields.length > 0 && (
+                  <div className="mt-2 flex flex-wrap items-start gap-x-4 gap-y-2">
+                  {option.fields.map((field) => {
                     const values = selection?.values[field.id] ?? [];
                     if (field.type === "select") {
                       return (
@@ -500,7 +523,8 @@ export default function IdentityTaxInquiryStudentPage() {
                       </label>
                     );
                   })}
-                </div>
+                  </div>
+                )}
               </div>
             );
           })}

@@ -68,7 +68,7 @@ export const BENEFIT_TYPE_LABELS: Record<BenefitType, string> = {
   subsidy: "補助",
 };
 
-/** 優待性質摘要（減免／補助＋金額）；未設定時回「未提供」 */
+/** 優待性質摘要（減免／補助＋金額）；未設定時回空字串（不顯示） */
 export function benefitSummaryOf(
   option: Pick<IdentityOptionDef, "benefitType" | "benefitAmount">
 ): string {
@@ -82,7 +82,7 @@ export function benefitSummaryOf(
   if (typeLabel && amount) return `${typeLabel}（${amount}）`;
   if (typeLabel) return typeLabel;
   if (amount) return amount;
-  return "未提供";
+  return "";
 }
 
 /** 是否有提供優待性質或項目說明（兩者皆無時不顯示 ? 圖示） */
