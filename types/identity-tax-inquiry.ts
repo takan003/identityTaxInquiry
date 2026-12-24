@@ -50,6 +50,8 @@ export interface IdentityOptionDef {
   taxInquiry: boolean;
   /** 互斥群組代號（同群組僅能擇一；空字串＝不互斥） */
   exclusiveGroup: string;
+  /** 唯一選項：勾選後其他身分別停用並清空其他勾選與輸入（同一時間僅能有一個） */
+  exclusiveAll?: boolean;
   /** 優待方式：減免／補助（空＝未設定） */
   benefitType?: BenefitType | "";
   /** 優待金額（正整數；null＝未設定） */
@@ -592,6 +594,7 @@ function normalizeLegacyOptions(
       enabled: true,
       taxInquiry: isTax,
       exclusiveGroup: preset?.exclusiveGroup ?? "",
+      exclusiveAll: false,
       benefitType: "",
       benefitAmount: null,
       benefitNote: "",
@@ -622,6 +625,7 @@ function normalizeOption(raw: unknown, index: number): IdentityOptionDef | null 
     enabled: data.enabled !== false,
     taxInquiry: data.taxInquiry === true,
     exclusiveGroup: cleanString(data.exclusiveGroup, 40),
+    exclusiveAll: data.exclusiveAll === true,
     benefitType:
       data.benefitType === "reduction" || data.benefitType === "subsidy"
         ? data.benefitType
@@ -710,6 +714,14 @@ export function normalizeSettings(raw: unknown): IdentityTaxInquirySettings {
     seenIds.add(id);
     return { ...option, id };
   });
+  // 唯一選項全體只能有一個：若舊資料或請求同時標記多個，只保留第一個
+  const uniqueOptionIndex = identityOptions.findIndex((option) => option.exclusiveAll === true);
+  if (uniqueOptionIndex >= 0) {
+    identityOptions = identityOptions.map((option, index) => ({
+      ...option,
+      exclusiveAll: index === uniqueOptionIndex,
+    }));
+  }
   const openAt = isEpoch(data.openAt) ? data.openAt : null;
   const closeAt = isEpoch(data.closeAt) ? data.closeAt : null;
   return {
@@ -968,6 +980,17 @@ export function parseRecordInput(
       };
     }
     groups.set(group, selection.label);
+  }
+
+  // 唯一選項：勾選後不可再與其他身分別同時存在
+  const selectedUniqueOption = selections
+    .map((selection) => settings.identityOptions.find((option) => option.id === selection.optionId))
+    .find((option) => option?.exclusiveAll === true);
+  if (selectedUniqueOption && selections.length > 1) {
+    return {
+      ok: false,
+      message: `「${selectedUniqueOption.label}」為唯一選項，不可與其他身分別同時勾選`,
+    };
   }
 
   const father = readParentInfo(data.father);

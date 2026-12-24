@@ -14,7 +14,7 @@
   "author": {
     "author": "takan003",
     "authorUrl": "https://github.com/takan003",
-    "version": "0.1.46",
+    "version": "0.1.47",
     "releasedAt": "2026-12-24"
   },
   "provides": { "student": true, "parent": true, "staff": true, "admin": true },
@@ -67,6 +67,14 @@
   ],
   "hooks": [],
   "changelog": [
+    {
+      "version": "0.1.47",
+      "releasedAt": "2026-12-24",
+      "notes": [
+        "管理規則的每個身分別選項新增「設為唯一選項（啟用後，勾選時其他選項失去作用）」，同一時間僅能有一個唯一選項。",
+        "學生端勾選唯一選項後，其他身分別會停用不可勾選，並清空其他勾選、進階欄位與財稅查調輸入。"
+      ]
+    },
     {
       "version": "0.1.46",
       "releasedAt": "2026-12-24",

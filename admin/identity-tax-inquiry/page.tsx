@@ -329,6 +329,7 @@ export default function IdentityTaxInquiryAdminPage() {
           enabled: true,
           taxInquiry: false,
           exclusiveGroup: "",
+          exclusiveAll: false,
           benefitType: "",
           benefitAmount: null,
           benefitNote: "",
@@ -347,6 +348,23 @@ export default function IdentityTaxInquiryAdminPage() {
       identityOptions: form.identityOptions.map((option) =>
         option.id === id ? { ...option, ...patch } : option
       ),
+    });
+  };
+
+  /** 設為唯一選項（全體只能有一個；勾選新的會自動取消其他選項） */
+  const setUniqueOption = (id: string, checked: boolean) => {
+    if (!form) return;
+    setForm({
+      ...form,
+      identityOptions: form.identityOptions.map((option) => ({
+        ...option,
+        exclusiveAll:
+          option.id === id
+            ? checked
+            : checked
+              ? false
+              : Boolean(option.exclusiveAll),
+      })),
     });
   };
 
@@ -515,6 +533,14 @@ export default function IdentityTaxInquiryAdminPage() {
                 updateOption(option.id, { exclusiveGroup: event.target.value })
               }
             />
+          </label>
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={Boolean(option.exclusiveAll)}
+              onChange={(event) => setUniqueOption(option.id, event.target.checked)}
+            />
+            設為唯一選項（啟用後，勾選時其他選項失去作用）
           </label>
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-4 text-sm">
@@ -779,7 +805,7 @@ export default function IdentityTaxInquiryAdminPage() {
             </div>
             <p className="text-t3 mt-2 text-xs">
               互斥群組填相同代號的身分別，學生只能擇一勾選（例：低收入戶子女與中低收入戶子女同為
-              lowIncome）。
+              lowIncome）。設為唯一選項的身分別被學生勾選後，其他身分別會停用並清空其他勾選與輸入；同一時間僅能有一個唯一選項。
             </p>
           </div>
 

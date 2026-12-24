@@ -230,13 +230,25 @@ export default function IdentityTaxInquiryStudentPage() {
 
   const canEdit = !maintenance && windowState === "open" && Boolean(settings);
   const taxRequired = settings ? inquiryTarget && needsTaxInquiry(selections, settings) : false;
+  const activeUniqueOption = settings
+    ? enabledIdentityOptions(settings).find(
+        (option) =>
+          option.exclusiveAll === true &&
+          selections.some((selection) => selection.optionId === option.id)
+      ) ?? null
+    : null;
 
-  /** 勾選／取消身分別（互斥群組自動取消同組其他選項） */
+  /** 勾選／取消身分別（互斥群組自動取消同組；唯一選項會清空其他勾選與輸入） */
   const toggleIdentity = (def: IdentityOptionDef) => {
     if (!settings || !canEdit) return;
+    const selected = selections.some((selection) => selection.optionId === def.id);
+    if (!selected && activeUniqueOption && activeUniqueOption.id !== def.id) return;
     setSelections((prev) => {
       if (prev.some((selection) => selection.optionId === def.id)) {
         return prev.filter((selection) => selection.optionId !== def.id);
+      }
+      if (def.exclusiveAll === true) {
+        return [{ optionId: def.id, label: def.label, values: {} }];
       }
       const kept = def.exclusiveGroup
         ? prev.filter((selection) => {
@@ -248,6 +260,14 @@ export default function IdentityTaxInquiryStudentPage() {
         : prev;
       return [...kept, { optionId: def.id, label: def.label, values: {} }];
     });
+    if (!selected && def.exclusiveAll === true) {
+      setTaxSubject("both");
+      setFather({ idNumber: "" });
+      setMother({ idNumber: "" });
+      setSelf({ idNumber: "" });
+      setGuardian({ idNumber: "" });
+      setNote("");
+    }
   };
 
   /** 更新身分別的進階選項 */
@@ -399,16 +419,19 @@ export default function IdentityTaxInquiryStudentPage() {
             const benefitNote = option.benefitNote?.trim() ?? "";
             const showBenefitInfo = hasBenefitInfo(option);
             const benefitOpen = openBenefitIds.includes(option.id);
+            const lockedByUnique = Boolean(
+              activeUniqueOption && activeUniqueOption.id !== option.id
+            );
             return (
               <div
                 key={option.id}
-                className="border-themed rounded-md border px-3 py-2"
+                className={`border-themed rounded-md border px-3 py-2${lockedByUnique ? " opacity-60" : ""}`}
               >
                 <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
                 <label className="text-t1 flex shrink-0 items-center gap-2 py-0.5 text-sm">
                   <input
                     type="checkbox"
-                    disabled={!canEdit}
+                    disabled={!canEdit || lockedByUnique}
                     checked={checked}
                     onChange={() => toggleIdentity(option)}
                   />

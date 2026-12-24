@@ -277,6 +277,47 @@ test("parent disability holder ID must match father or mother", () => {
   assert.match(customMismatch.message, /持證者身分證字號須與父或母/);
 });
 
+test("only one identity option can be marked as the exclusive option", () => {
+  const normalized = types.normalizeSettings({
+    enabled: true,
+    identityOptions: [
+      { id: "general", label: "一般生", enabled: true, taxInquiry: false, exclusiveGroup: "", exclusiveAll: true, fields: [] },
+      { id: "low-income", label: "低收入戶", enabled: true, taxInquiry: true, exclusiveGroup: "", exclusiveAll: true, fields: [] },
+    ],
+  });
+  assert.equal(normalized.identityOptions[0].exclusiveAll, true);
+  assert.equal(normalized.identityOptions[1].exclusiveAll, false);
+});
+
+test("exclusive option cannot be combined with other identities", () => {
+  const uniqueSettings = {
+    identityOptions: [
+      { id: "general", label: "一般生", enabled: true, taxInquiry: false, exclusiveGroup: "", exclusiveAll: true, fields: [] },
+      { id: "low-income", label: "低收入戶", enabled: true, taxInquiry: true, exclusiveGroup: "", exclusiveAll: false, fields: [] },
+    ],
+  };
+  const combined = parseRecordInput(
+    input({
+      identitySelections: [
+        { optionId: "general", values: {} },
+        { optionId: "low-income", values: {} },
+      ],
+      father: {},
+      mother: {},
+    }),
+    uniqueSettings,
+    "confirm"
+  );
+  assert.equal(combined.ok, false);
+  assert.match(combined.message, /唯一選項/);
+  const only = parseRecordInput(
+    input({ identitySelections: [{ optionId: "general", values: {} }], father: {}, mother: {} }),
+    uniqueSettings,
+    "confirm"
+  );
+  assert.equal(only.ok, true);
+});
+
 test("inquiry targets normalize to default whole school and match union scopes", () => {
   assert.deepEqual(types.normalizeInquiryTargets(undefined), {
     allSchool: true,
