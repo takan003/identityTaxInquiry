@@ -2,7 +2,12 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import AdSense from "@/components/AdSense";
+import Copyright from "@/components/Copyright";
 import Toast, { type ToastMessage } from "@/components/Toast";
+import { logout } from "@/lib/session";
+import { fetchSettings } from "@/lib/settings-client";
+import { defaultSettings, type Settings } from "@/types/settings";
 import { RichTextContent } from "../../components/rich-text-editor";
 import IdentityTaxInquiryManagerPanel from "../../components/manager-panel";
 import { stripHtmlToText } from "../../lib/rich-text";
@@ -34,6 +39,7 @@ const TAX_STATUS_OPTIONS: Array<Exclude<TaxInquiryStatus, "none">> = ["pending",
 
 export default function IdentityTaxInquiryStaffPage() {
   const router = useRouter();
+  const [systemSettings, setSystemSettings] = useState<Settings>(defaultSettings);
   const [rows, setRows] = useState<InquiryRow[]>([]);
   const [stats, setStats] = useState<InquiryStats>(EMPTY_STATS);
   const [roles, setRoles] = useState<StaffRoles | null>(null);
@@ -78,6 +84,23 @@ export default function IdentityTaxInquiryStaffPage() {
     void load();
   }, [load]);
 
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const data = await fetchSettings();
+        if (!cancelled && data?.success && data.settings) {
+          setSystemSettings({ ...defaultSettings, ...data.settings });
+        }
+      } catch {
+        // 設定讀取失敗時沿用預設值顯示
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const openTaxModal = (row: InquiryRow) => {
     setTarget(row);
     setTaxStatus(row.taxInquiry.status === "none" ? "pending" : row.taxInquiry.status);
@@ -108,37 +131,79 @@ export default function IdentityTaxInquiryStaffPage() {
     }
   };
 
+  const actionButtons = (
+    <>
+      <button
+        type="button"
+        onClick={() => router.push("/staff")}
+        className="btn-theme rounded-lg px-4 py-2 text-sm cursor-pointer"
+      >
+        返回功能首頁
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          void logout();
+          router.push("/");
+        }}
+        className="btn-theme rounded-lg px-4 py-2 text-sm cursor-pointer"
+      >
+        登出
+      </button>
+    </>
+  );
+
+  const roleSummary = [
+    period ? `${period} 學期` : "",
+    roles?.isTutor && classCode ? `本班 ${classCode}` : "",
+    roles?.permissions.includes("taxInquiry")
+      ? "具財稅查調權限"
+      : roles?.permissions.includes("viewRecords")
+        ? "具查看名冊權限"
+        : "",
+  ]
+    .filter(Boolean)
+    .join("・");
+
   if (loading) {
-    return <p className="text-t2 p-4 text-sm">載入中…</p>;
+    return (
+      <div className="min-h-screen flex items-center justify-center">
+        <p className="text-t3">載入中...</p>
+      </div>
+    );
   }
 
   return (
-    <div className="content-width mx-auto space-y-4 p-4 sm:p-6">
+    <div className="min-h-screen flex flex-col items-center bg-page px-4 pt-[20px]">
       <Toast message={toast} onClose={() => setToast(null)} />
 
-      <header className="flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <h1 className="text-t1 text-xl font-semibold">註冊身分與財稅查調</h1>
-          <p className="text-t2 mt-1 text-sm">
-            {period} 學期
-            {roles?.isTutor && classCode ? `・本班 ${classCode}` : ""}
-            {roles?.permissions.includes("taxInquiry") ? "・具財稅查調權限" : ""}
-          </p>
-          <p className="text-t3 mt-1 text-xs">{IDENTITY_WINDOW_LABELS[windowState]}</p>
-        </div>
-        <div className="flex gap-2">
-          <button type="button" className="btn-theme rounded px-3 py-2 text-sm" onClick={() => router.push("/staff")}>
-            返回功能首頁
-          </button>
-        </div>
-      </header>
+      <div className="text-center mb-2">
+        <h1 className="text-4xl font-bold mb-2">
+          {systemSettings.systemName || "數位校園工具箱"}
+        </h1>
+        <p className="text-xl text-t2">{systemSettings.schoolFullName || "學校名稱"}</p>
+        <p className="text-lg text-t3">
+          {systemSettings.academicYear} 學年度 第{systemSettings.semester}學期
+        </p>
+      </div>
+
+      <div className="content-width mt-4 mb-6 text-center">
+        <h2 className="text-2xl font-bold text-t1">註冊身分與財稅查調</h2>
+        {roleSummary && <p className="text-sm text-t2 mt-2">{roleSummary}</p>}
+        <p className="text-t3 mt-1 text-xs">{IDENTITY_WINDOW_LABELS[windowState]}</p>
+      </div>
+
+      <div className="content-width flex justify-end gap-3 mb-4">{actionButtons}</div>
+
+      <hr className="content-width border-themed mb-4" />
 
       <IdentityTaxInquiryManagerPanel />
 
-      {denied ? (
-        <div className="alert-danger rounded-lg p-4 text-sm">{denied}</div>
-      ) : (
-        <>
+      <div className="content-width space-y-4 mb-8">
+        {denied ? (
+          <div className="alert-danger rounded-lg p-4 text-sm">{denied}</div>
+        ) : (
+          <>
           <section className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
             {[
               ["應確認", stats.total],
@@ -249,8 +314,23 @@ export default function IdentityTaxInquiryStaffPage() {
               </div>
             )}
           </section>
-        </>
+          </>
+        )}
+      </div>
+
+      <hr className="content-width border-themed mb-4" />
+
+      <div className="content-width flex justify-start gap-3 mb-8">{actionButtons}</div>
+
+      {systemSettings.sponsorAdEnabled && (
+        <div className="content-width">
+          <AdSense />
+        </div>
       )}
+
+      <div className="content-width mt-auto">
+        <Copyright mode={systemSettings.copyrightNotice ? "啟用" : "關閉"} />
+      </div>
 
       {target && (
         <div

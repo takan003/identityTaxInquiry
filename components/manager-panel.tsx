@@ -54,7 +54,7 @@ export default function IdentityTaxInquiryManagerPanel() {
   if (permissions === null || permissions.length === 0) return null;
 
   return (
-    <section className="print:hidden">
+    <section className="content-width mb-4 print:hidden">
       <details
         className="border border-themed bg-card rounded-lg p-4"
         onToggle={(event) => {

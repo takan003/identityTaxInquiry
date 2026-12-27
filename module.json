@@ -14,7 +14,7 @@
   "author": {
     "author": "takan003",
     "authorUrl": "https://github.com/takan003",
-    "version": "0.1.52",
+    "version": "0.1.53",
     "releasedAt": "2026-12-27"
   },
   "provides": { "student": true, "parent": true, "staff": true, "admin": true },
@@ -69,6 +69,13 @@
   ],
   "hooks": [],
   "changelog": [
+    {
+      "version": "0.1.53",
+      "releasedAt": "2026-12-27",
+      "notes": [
+        "教職員端「註冊身分與財稅查調」頁改採與其他模組一致的標準頁面外殼：系統名稱／學校／學年度學期頁首、標題與角色摘要、上下「返回功能首頁／登出」按鈕、頁尾版權與廣告區，管理功能與查詢內容置於外殼之中。"
+      ]
+    },
     {
       "version": "0.1.52",
       "releasedAt": "2026-12-27",
