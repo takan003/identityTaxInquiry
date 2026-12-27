@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Toast, { type ToastMessage } from "@/components/Toast";
 import { RichTextContent } from "../../components/rich-text-editor";
+import IdentityTaxInquiryManagerPanel from "../../components/manager-panel";
 import { stripHtmlToText } from "../../lib/rich-text";
 import {
   CONFIRMATION_STATUS_LABELS,
@@ -132,6 +133,8 @@ export default function IdentityTaxInquiryStaffPage() {
         </div>
       </header>
 
+      <IdentityTaxInquiryManagerPanel />
+
       {denied ? (
         <div className="alert-danger rounded-lg p-4 text-sm">{denied}</div>
       ) : (
@@ -194,7 +197,12 @@ export default function IdentityTaxInquiryStaffPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {rows.map((row) => (
+                    {rows.map((row) => {
+                      // 有財稅查調權限可跨班更新；兼導師僅能更新自己班（與伺服器端判定一致）
+                      const canUpdateTax =
+                        Boolean(roles?.permissions.includes("taxInquiry")) ||
+                        Boolean(roles?.isTutor && roles.classCode && row.classCode === roles.classCode);
+                      return (
                       <tr key={row.studentUid}>
                         <td className="border border-themed px-2 py-2">{row.className || row.classCode}</td>
                         <td className="border border-themed px-2 py-2">{row.seatNo || "—"}</td>
@@ -220,17 +228,22 @@ export default function IdentityTaxInquiryStaffPage() {
                           ) : null}
                         </td>
                         <td className="border border-themed px-2 py-2">
-                          <button
-                            type="button"
-                            className="btn-theme rounded px-2 py-1 text-xs disabled:opacity-50"
-                            disabled={row.status !== "confirmed"}
-                            onClick={() => openTaxModal(row)}
-                          >
-                            更新查調
-                          </button>
+                          {canUpdateTax ? (
+                            <button
+                              type="button"
+                              className="btn-theme rounded px-2 py-1 text-xs disabled:opacity-50"
+                              disabled={row.status !== "confirmed"}
+                              onClick={() => openTaxModal(row)}
+                            >
+                              更新查調
+                            </button>
+                          ) : (
+                            <span className="text-t3">—</span>
+                          )}
                         </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

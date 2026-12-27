@@ -814,6 +814,21 @@ test("manifest exposes the delegatable manager permissions and matches the lates
     manifest.managerPermissions.map((item) => item.value),
     ["configure", "viewRecords", "taxInquiry", "export"]
   );
+  assert.deepEqual(
+    [...types.IDENTITY_TAX_INQUIRY_MANAGER_PERMISSIONS],
+    ["configure", "viewRecords", "taxInquiry", "export"]
+  );
+  const labels = Object.fromEntries(
+    manifest.managerPermissions.map((item) => [item.value, item.label])
+  );
+  assert.match(labels.configure, /清空學生紀錄/);
+  assert.match(labels.configure, /封存／刪除查調/);
+  assert.match(labels.viewRecords, /教職員端可跨班/);
+  assert.match(labels.taxInquiry, /跨班查看名冊/);
+  assert.match(labels.export, /本人.*監護人/);
+  const routes = manifest.routes.map((item) => `${item.kind}:${item.path}`);
+  assert.equal(routes.includes("page:/staff/identity-tax-inquiry/progress"), true);
+  assert.equal(routes.includes("api:/api/staff/identity-tax-inquiry/manage"), true);
   assert.equal(manifest.dataCollections.includes("identityTaxInquiryBatches"), true);
   assert.equal(manifest.dataCollections.includes("rosterStudents"), true);
 });

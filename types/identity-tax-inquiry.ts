@@ -1,6 +1,15 @@
 /** 註冊身分與財稅查調（identityTaxInquiry）共用型別與驗證（用戶端／伺服器端皆可用） */
 
 export const IDENTITY_TAX_INQUIRY_VALUE = "identityTaxInquiry";
+/** 管理子權限碼（與 module.json managerPermissions 對應；順序固定） */
+export const IDENTITY_TAX_INQUIRY_MANAGER_PERMISSIONS = [
+  "configure",
+  "viewRecords",
+  "taxInquiry",
+  "export",
+] as const;
+export type IdentityTaxInquiryManagerPermission =
+  (typeof IDENTITY_TAX_INQUIRY_MANAGER_PERMISSIONS)[number];
 export const SETTINGS_COLLECTION = "identityTaxInquirySettings";
 export const RECORDS_COLLECTION = "identityTaxInquiryRecords";
 export const BATCHES_COLLECTION = "identityTaxInquiryBatches";

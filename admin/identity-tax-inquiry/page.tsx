@@ -76,7 +76,20 @@ interface BatchConfirmState {
   batch: IdentityTaxInquiryBatch;
 }
 
-export default function IdentityTaxInquiryAdminPage() {
+export interface IdentityTaxInquiryAdminPageProps {
+  /** 管理 API 基底路徑（管理員預設 admin；教職員承辦人嵌在教職員頁時走 staff 管理 API） */
+  apiBase?: string;
+  /** 查調進度頁路徑（管理員預設 /admin/...；教職員承辦人走 /staff/...） */
+  progressHrefBase?: string;
+  /** 嵌入其他頁面時不套用 content-width 外框 */
+  embedded?: boolean;
+}
+
+export default function IdentityTaxInquiryAdminPage({
+  apiBase = "/api/admin/identity-tax-inquiry",
+  progressHrefBase = "/admin/identity-tax-inquiry/progress",
+  embedded = false,
+}: IdentityTaxInquiryAdminPageProps = {}) {
   const [form, setForm] = useState<SettingsForm | null>(null);
   const [stats, setStats] = useState<InquiryStats>(EMPTY_STATS);
   const [period, setPeriod] = useState("");
@@ -95,6 +108,8 @@ export default function IdentityTaxInquiryAdminPage() {
   const [toast, setToast] = useState<ToastMessage | null>(null);
   /** 僅管理員可指派承辦人員（由伺服器依登入者權限回傳） */
   const [canAssignManagers, setCanAssignManagers] = useState(false);
+  /** 目前登入者實際具備的管理子權限（由 API 依身分回傳；管理員為全部） */
+  const [permissions, setPermissions] = useState<string[]>([]);
 
   const applyPayload = useCallback(
     (data: {
@@ -104,6 +119,7 @@ export default function IdentityTaxInquiryAdminPage() {
       rows?: InquiryRow[];
       batches?: IdentityTaxInquiryBatch[];
       canAssignManagers?: boolean;
+      permissions?: string[];
     }) => {
       if (data.settings) setForm(formOf(data.settings));
       if (data.stats) setStats(data.stats);
@@ -116,13 +132,16 @@ export default function IdentityTaxInquiryAdminPage() {
       if (typeof data.canAssignManagers === "boolean") {
         setCanAssignManagers(data.canAssignManagers);
       }
+      if (Array.isArray(data.permissions)) {
+        setPermissions(data.permissions.filter((item): item is string => typeof item === "string"));
+      }
     },
     []
   );
 
   const load = useCallback(async () => {
     try {
-      const response = await fetch("/api/admin/identity-tax-inquiry", { cache: "no-store" });
+      const response = await fetch(apiBase, { cache: "no-store" });
       const data = await response.json();
       if (!response.ok || !data.success) {
         setToast({ kind: "error", text: data.message || "讀取設定失敗" });
@@ -134,7 +153,7 @@ export default function IdentityTaxInquiryAdminPage() {
     } finally {
       setLoading(false);
     }
-  }, [applyPayload]);
+  }, [apiBase, applyPayload]);
 
   useEffect(() => {
     void load();
@@ -144,7 +163,7 @@ export default function IdentityTaxInquiryAdminPage() {
     try {
       const query = new URLSearchParams({ mode: "records" });
       if (classCode.trim()) query.set("classCode", classCode.trim());
-      const response = await fetch(`/api/admin/identity-tax-inquiry?${query.toString()}`, {
+      const response = await fetch(`${apiBase}?${query.toString()}`, {
         cache: "no-store",
       });
       const data = await response.json();
@@ -156,7 +175,7 @@ export default function IdentityTaxInquiryAdminPage() {
     } catch {
       setToast({ kind: "error", text: "讀取名冊失敗" });
     }
-  }, [applyPayload, classCode]);
+  }, [apiBase, applyPayload, classCode]);
 
   const save = async () => {
     if (!form || saving) return;
@@ -167,7 +186,7 @@ export default function IdentityTaxInquiryAdminPage() {
         (a, b) => Number(b.enabled) - Number(a.enabled)
       );
       setForm({ ...form, identityOptions: orderedOptions });
-      const response = await fetch("/api/admin/identity-tax-inquiry", {
+      const response = await fetch(apiBase, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -226,7 +245,7 @@ export default function IdentityTaxInquiryAdminPage() {
     }
     setBatchSaving(true);
     try {
-      const response = await fetch("/api/admin/identity-tax-inquiry", {
+      const response = await fetch(apiBase, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "batch:create", name: trimmed }),
@@ -251,7 +270,7 @@ export default function IdentityTaxInquiryAdminPage() {
     if (!editBatchId || !editForm || batchSaving) return;
     setBatchSaving(true);
     try {
-      const response = await fetch("/api/admin/identity-tax-inquiry", {
+      const response = await fetch(apiBase, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -284,7 +303,7 @@ export default function IdentityTaxInquiryAdminPage() {
     if (!batchConfirm || batchSaving) return;
     setBatchSaving(true);
     try {
-      const response = await fetch("/api/admin/identity-tax-inquiry", {
+      const response = await fetch(apiBase, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -758,13 +777,19 @@ export default function IdentityTaxInquiryAdminPage() {
 
   const enabledOptions = form.identityOptions.filter((option) => option.enabled);
   const disabledOptions = form.identityOptions.filter((option) => !option.enabled);
+  const canConfigure = permissions.includes("configure");
+  const canViewProgress = permissions.some(
+    (code) => code === "configure" || code === "viewRecords" || code === "taxInquiry"
+  );
+  const canExport = permissions.includes("export");
 
   return (
-    <div className="content-width mx-auto space-y-4">
+    <div className={embedded ? "space-y-4" : "content-width mx-auto space-y-4"}>
       <Toast message={toast} onClose={() => setToast(null)} />
 
       {canAssignManagers && <InquiryManagersCard onNotify={setToast} />}
 
+      {canConfigure && (
       <details className="border border-themed bg-card rounded-lg p-4">
         <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2">
           <h2 className="text-warning flex items-center gap-2 text-base font-bold">
@@ -862,6 +887,7 @@ export default function IdentityTaxInquiryAdminPage() {
           </div>
         </div>
       </details>
+      )}
 
       {SHOW_LEGACY_INQUIRY_CARDS && (
         <>
@@ -912,7 +938,7 @@ export default function IdentityTaxInquiryAdminPage() {
             </button>
             <a
               className="btn-primary rounded px-3 py-2 text-sm"
-              href={`/api/admin/identity-tax-inquiry?format=csv${
+              href={`${apiBase}?format=csv${
                 classCode.trim() ? `&classCode=${encodeURIComponent(classCode.trim())}` : ""
               }`}
             >
@@ -1017,14 +1043,18 @@ export default function IdentityTaxInquiryAdminPage() {
 
       <section className="border border-themed bg-card rounded-lg p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <button
-            type="button"
-            className="btn-primary rounded px-4 py-2 text-sm disabled:opacity-50"
-            onClick={openCreateBatch}
-            disabled={loading}
-          >
-            發起查調
-          </button>
+          {canConfigure ? (
+            <button
+              type="button"
+              className="btn-primary rounded px-4 py-2 text-sm disabled:opacity-50"
+              onClick={openCreateBatch}
+              disabled={loading}
+            >
+              發起查調
+            </button>
+          ) : (
+            <h2 className="text-t1 text-base font-bold">查調條目</h2>
+          )}
           <span className="text-t3 text-xs">
             {batches
               ? `共 ${batches.length} 筆（進行中 ${
@@ -1036,7 +1066,11 @@ export default function IdentityTaxInquiryAdminPage() {
         {!batches ? (
           <p className="text-t3 text-sm">載入查調條目中…</p>
         ) : batches.length === 0 ? (
-          <p className="text-t3 text-sm">尚未發起任何查調，請按「發起查調」建立第一筆。</p>
+          <p className="text-t3 text-sm">
+            {canConfigure
+              ? "尚未發起任何查調，請按「發起查調」建立第一筆。"
+              : "尚未發起任何查調。"}
+          </p>
         ) : (
           <ul className="space-y-2">
             {batches.map((batch) => (
@@ -1063,20 +1097,32 @@ export default function IdentityTaxInquiryAdminPage() {
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      className="btn-theme rounded px-3 py-1 text-xs"
-                      onClick={() => openEditBatch(batch)}
-                    >
-                      編輯
-                    </button>
-                    <a
-                      className="btn-theme rounded px-3 py-1 text-xs"
-                      href={`/admin/identity-tax-inquiry/progress?batch=${encodeURIComponent(batch.id)}`}
-                    >
-                      查調進度
-                    </a>
-                    {batch.status === "active" && (
+                    {canConfigure && (
+                      <button
+                        type="button"
+                        className="btn-theme rounded px-3 py-1 text-xs"
+                        onClick={() => openEditBatch(batch)}
+                      >
+                        編輯
+                      </button>
+                    )}
+                    {canViewProgress && (
+                      <a
+                        className="btn-theme rounded px-3 py-1 text-xs"
+                        href={`${progressHrefBase}?batch=${encodeURIComponent(batch.id)}`}
+                      >
+                        查調進度
+                      </a>
+                    )}
+                    {canExport && (
+                      <a
+                        className="btn-theme rounded px-3 py-1 text-xs"
+                        href={`${apiBase}?format=csv&batch=${encodeURIComponent(batch.id)}&scope=all`}
+                      >
+                        匯出
+                      </a>
+                    )}
+                    {canConfigure && batch.status === "active" && (
                       <button
                         type="button"
                         className="btn-theme rounded px-3 py-1 text-xs"
@@ -1085,13 +1131,15 @@ export default function IdentityTaxInquiryAdminPage() {
                         封存
                       </button>
                     )}
-                    <button
-                      type="button"
-                      className="btn-danger rounded px-3 py-1 text-xs"
-                      onClick={() => setBatchConfirm({ action: "delete", batch })}
-                    >
-                      刪除
-                    </button>
+                    {canConfigure && (
+                      <button
+                        type="button"
+                        className="btn-danger rounded px-3 py-1 text-xs"
+                        onClick={() => setBatchConfirm({ action: "delete", batch })}
+                      >
+                        刪除
+                      </button>
+                    )}
                   </div>
                 </div>
 
