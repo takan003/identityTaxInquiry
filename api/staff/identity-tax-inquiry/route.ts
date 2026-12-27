@@ -145,8 +145,8 @@ export async function POST(request: NextRequest) {
     }
 
     const roles = staffRolesOf(session as VerifiedSession);
-    const byPermission = roles.permissions.includes("taxInquiry");
-    if (!roles.isTutor && !byPermission) {
+    // 兼導師只有唯讀查看本班確認名冊；更新查調狀態／備註須具「taxInquiry」子權限
+    if (!roles.permissions.includes("taxInquiry")) {
       return NextResponse.json(
         { success: false, message: "你沒有財稅查調作業權限。" },
         { status: 403, headers: noStore }
@@ -180,8 +180,8 @@ export async function POST(request: NextRequest) {
       note,
       staffUid: session.uid,
       staffName: session.displayName || session.account,
-      // 只有「財稅查調」權限可跨班；兼導師僅限本班
-      scopeClassCode: byPermission ? null : roles.classCode,
+      // 具「taxInquiry」子權限者才能更新查調狀態／備註（可跨班）
+      scopeClassCode: null,
     });
     if (!result.ok) {
       return NextResponse.json(

@@ -164,6 +164,8 @@ export default function IdentityTaxInquiryStaffPage() {
   ]
     .filter(Boolean)
     .join("・");
+  /** 「更新查調」操作僅開放給具 taxInquiry 子權限的教職員；兼導師僅唯讀查看本班 */
+  const canUpdateTax = Boolean(roles?.permissions.includes("taxInquiry"));
 
   if (loading) {
     return (
@@ -258,15 +260,13 @@ export default function IdentityTaxInquiryStaffPage() {
                       <th className="border border-themed px-2 py-2 text-left">註冊身分</th>
                       <th className="border border-themed px-2 py-2 text-left">確認</th>
                       <th className="border border-themed px-2 py-2 text-left">財稅查調</th>
-                      <th className="border border-themed px-2 py-2 text-left">操作</th>
+                      {canUpdateTax && (
+                        <th className="border border-themed px-2 py-2 text-left">操作</th>
+                      )}
                     </tr>
                   </thead>
                   <tbody>
                     {rows.map((row) => {
-                      // 有財稅查調權限可跨班更新；兼導師僅能更新自己班（與伺服器端判定一致）
-                      const canUpdateTax =
-                        Boolean(roles?.permissions.includes("taxInquiry")) ||
-                        Boolean(roles?.isTutor && roles.classCode && row.classCode === roles.classCode);
                       return (
                       <tr key={row.studentUid}>
                         <td className="border border-themed px-2 py-2">{row.className || row.classCode}</td>
@@ -292,8 +292,8 @@ export default function IdentityTaxInquiryStaffPage() {
                             </span>
                           ) : null}
                         </td>
-                        <td className="border border-themed px-2 py-2">
-                          {canUpdateTax ? (
+                        {canUpdateTax && (
+                          <td className="border border-themed px-2 py-2">
                             <button
                               type="button"
                               className="btn-theme rounded px-2 py-1 text-xs disabled:opacity-50"
@@ -302,10 +302,8 @@ export default function IdentityTaxInquiryStaffPage() {
                             >
                               更新查調
                             </button>
-                          ) : (
-                            <span className="text-t3">—</span>
-                          )}
-                        </td>
+                          </td>
+                        )}
                       </tr>
                       );
                     })}
