@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { assertSameOrigin } from "@/lib/csrf";
 import { enforceRateLimit, RATE } from "@/lib/rate-limit";
 import { getClientIp, logActivity } from "@/lib/audit";
-import { requireModulePermission, toAuthResponse } from "@/lib/dal";
+import { hasAdminModule, requireModulePermission, toAuthResponse } from "@/lib/dal";
 import { getCurrentPeriod } from "@/lib/settings-server";
 import { normalizeRichHtmlField } from "../../../lib/rich-text";
 import {
@@ -233,6 +233,10 @@ export async function GET(request: NextRequest) {
 
     const rows = await buildInquiryRows({ period: periodInfo });
     const batches = await listInquiryBatches();
+    // 「設定承辦人員」卡片僅開放給具「功能模組管理」權限的管理員（非管理員承辦人看不到）；
+    // 實際指派走主程式 /api/admin/feature-modules/managers，由主程式再驗一次權限。
+    const canAssignManagers =
+      context.kind === "admin" && (await hasAdminModule(context.session, "modules"));
     return NextResponse.json(
       {
         success: true,
@@ -241,6 +245,7 @@ export async function GET(request: NextRequest) {
         windowState: windowStateOf(settings),
         stats: statsOf(rows),
         batches,
+        canAssignManagers,
       },
       { headers: noStore }
     );

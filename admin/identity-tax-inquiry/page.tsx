@@ -5,6 +5,7 @@ import Toast, { type ToastMessage } from "@/components/Toast";
 import DisclosureArrow from "@/components/DisclosureArrow";
 import { RichTextEditor } from "../../components/rich-text-editor";
 import InquiryTargetEditor from "../../components/inquiry-target-editor";
+import InquiryManagersCard from "../../components/inquiry-managers-card";
 import {
   BATCH_NAME_MAX,
   CONFIRMATION_STATUS_LABELS,
@@ -92,6 +93,8 @@ export default function IdentityTaxInquiryAdminPage() {
   const [saving, setSaving] = useState(false);
   const [optionInput, setOptionInput] = useState("");
   const [toast, setToast] = useState<ToastMessage | null>(null);
+  /** 僅管理員可指派承辦人員（由伺服器依登入者權限回傳） */
+  const [canAssignManagers, setCanAssignManagers] = useState(false);
 
   const applyPayload = useCallback(
     (data: {
@@ -100,6 +103,7 @@ export default function IdentityTaxInquiryAdminPage() {
       period?: string;
       rows?: InquiryRow[];
       batches?: IdentityTaxInquiryBatch[];
+      canAssignManagers?: boolean;
     }) => {
       if (data.settings) setForm(formOf(data.settings));
       if (data.stats) setStats(data.stats);
@@ -109,6 +113,9 @@ export default function IdentityTaxInquiryAdminPage() {
         setPage(1);
       }
       if (Array.isArray(data.batches)) setBatches(data.batches);
+      if (typeof data.canAssignManagers === "boolean") {
+        setCanAssignManagers(data.canAssignManagers);
+      }
     },
     []
   );
@@ -755,6 +762,8 @@ export default function IdentityTaxInquiryAdminPage() {
   return (
     <div className="content-width mx-auto space-y-4">
       <Toast message={toast} onClose={() => setToast(null)} />
+
+      {canAssignManagers && <InquiryManagersCard onNotify={setToast} />}
 
       <details className="border border-themed bg-card rounded-lg p-4">
         <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2">

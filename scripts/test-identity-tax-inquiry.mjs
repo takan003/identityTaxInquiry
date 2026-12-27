@@ -805,3 +805,15 @@ test("CSV has no tax-name columns and includes all four subject ID numbers", asy
     }
   }
 });
+
+test("manifest exposes the delegatable manager permissions and matches the latest changelog", () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, "module.json"), "utf8"));
+  assert.equal(manifest.author.version, manifest.changelog[0].version);
+  assert.equal(manifest.author.releasedAt, manifest.changelog[0].releasedAt);
+  assert.deepEqual(
+    manifest.managerPermissions.map((item) => item.value),
+    ["configure", "viewRecords", "taxInquiry", "export"]
+  );
+  assert.equal(manifest.dataCollections.includes("identityTaxInquiryBatches"), true);
+  assert.equal(manifest.dataCollections.includes("rosterStudents"), true);
+});
