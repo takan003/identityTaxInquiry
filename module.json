@@ -14,7 +14,7 @@
   "author": {
     "author": "takan003",
     "authorUrl": "https://github.com/takan003",
-    "version": "0.1.59",
+    "version": "0.1.60",
     "releasedAt": "2026-12-28"
   },
   "provides": { "student": true, "parent": true, "staff": true, "admin": true },
@@ -69,6 +69,13 @@
   ],
   "hooks": [],
   "changelog": [
+    {
+      "version": "0.1.60",
+      "releasedAt": "2026-12-28",
+      "notes": [
+        "學生端查調標題字體放大（text-sm → text-xl，約 1.5 倍）。"
+      ]
+    },
     {
       "version": "0.1.59",
       "releasedAt": "2026-12-28",

@@ -390,7 +390,7 @@ export default function IdentityTaxInquiryStudentPage() {
               {student?.name || "—"}
               <span className="text-t2 ml-2 font-normal">{student?.className || ""}</span>
             </p>
-            <p className="text-t3 mt-1 text-sm">{batchName || `${period} 學期`}</p>
+            <p className="text-t3 mt-1 text-xl">{batchName || `${period} 學期`}</p>
           </div>
           <div className="text-right text-sm">
             <span
