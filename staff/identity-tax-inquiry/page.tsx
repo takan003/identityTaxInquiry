@@ -166,6 +166,25 @@ export default function IdentityTaxInquiryStaffPage() {
     .join("・");
   /** 「更新查調」操作僅開放給具 taxInquiry 子權限的教職員；兼導師僅唯讀查看本班 */
   const canUpdateTax = Boolean(roles?.permissions.includes("taxInquiry"));
+  const hasRosterPermission = Boolean(
+    roles?.permissions.includes("viewRecords") || roles?.permissions.includes("taxInquiry")
+  );
+  /** 純兼導師（未具查看名冊／財稅查調權限）只需知道「應確認」與「已確認」兩個統計數字 */
+  const tutorSimpleStats = Boolean(roles?.isTutor) && !hasRosterPermission;
+  const statItems: Array<[string, number]> = tutorSimpleStats
+    ? [
+        ["應確認", stats.total],
+        ["已確認", stats.confirmed],
+      ]
+    : [
+        ["應確認", stats.total],
+        ["已確認", stats.confirmed],
+        ["草稿", stats.draft],
+        ["未填寫", stats.missing],
+        ["待查調", stats.taxPending],
+        ["已查調", stats.taxDone],
+        ["免查調", stats.taxExempt],
+      ];
 
   if (loading) {
     return (
@@ -206,16 +225,12 @@ export default function IdentityTaxInquiryStaffPage() {
           <div className="alert-danger rounded-lg p-4 text-sm">{denied}</div>
         ) : (
           <>
-          <section className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
-            {[
-              ["應確認", stats.total],
-              ["已確認", stats.confirmed],
-              ["草稿", stats.draft],
-              ["未填寫", stats.missing],
-              ["待查調", stats.taxPending],
-              ["已查調", stats.taxDone],
-              ["免查調", stats.taxExempt],
-            ].map(([label, value]) => (
+          <section
+            className={`grid gap-2 text-sm ${
+              tutorSimpleStats ? "grid-cols-1 sm:grid-cols-2" : "grid-cols-2 sm:grid-cols-4"
+            }`}
+          >
+            {statItems.map(([label, value]) => (
               <div key={String(label)} className="border-themed bg-card rounded-md border px-3 py-2">
                 <p className="text-t3 text-xs">{label}</p>
                 <p className="text-t1 text-lg font-semibold">{value}</p>
@@ -223,7 +238,7 @@ export default function IdentityTaxInquiryStaffPage() {
             ))}
           </section>
 
-          {(roles?.permissions.includes("viewRecords") || roles?.permissions.includes("taxInquiry")) && (
+          {hasRosterPermission && (
             <section className="border-themed bg-card rounded-lg p-3">
               <div className="flex flex-wrap items-end gap-2">
                 <label className="text-sm">
