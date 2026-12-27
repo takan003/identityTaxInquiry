@@ -14,7 +14,7 @@
   "author": {
     "author": "takan003",
     "authorUrl": "https://github.com/takan003",
-    "version": "0.1.57",
+    "version": "0.1.58",
     "releasedAt": "2026-12-28"
   },
   "provides": { "student": true, "parent": true, "staff": true, "admin": true },
@@ -69,6 +69,15 @@
   ],
   "hooks": [],
   "changelog": [
+    {
+      "version": "0.1.58",
+      "releasedAt": "2026-12-28",
+      "notes": [
+        "學生端頁面調整：姓名與班級各自獨立一行並放大字體，新增「班級填寫情形」區塊（應確認、已確認、完成率，與兼任導師相同）。",
+        "學生端顯示本次查調起訖時間（格式 YYYY/MM/DD HH:MM，取自當期最新進行中的查調條目設定）。",
+        "學生端移除多餘的「財稅查調／查調狀態」摘要區塊。"
+      ]
+    },
     {
       "version": "0.1.57",
       "releasedAt": "2026-12-28",

@@ -17,7 +17,6 @@ import {
   MAINTENANCE_HINT,
   MAINTENANCE_TITLE,
   PERSONAL_DATA_CONSENT_VERSION,
-  TAX_INQUIRY_STATUS_LABELS,
   TAX_SUBJECT_LABELS,
   benefitSummaryOf,
   enabledIdentityOptions,
@@ -47,6 +46,11 @@ export default function IdentityTaxInquiryStudentPage() {
   const [student, setStudent] = useState<StudentPayload["student"] | null>(null);
   const [windowState, setWindowState] = useState<IdentityWindowState>("unset");
   const [period, setPeriod] = useState("");
+  /** 班級填寫情形（與兼任導師相同：應確認／已確認人數） */
+  const [classStats, setClassStats] = useState({ total: 0, confirmed: 0 });
+  /** 本次查調起訖時間（當期最新進行中查調條目設定的開放／截止時間） */
+  const [inquiryOpenAt, setInquiryOpenAt] = useState<number | null>(null);
+  const [inquiryCloseAt, setInquiryCloseAt] = useState<number | null>(null);
   const [maintenance, setMaintenance] = useState(false);
   const [inquiryTarget, setInquiryTarget] = useState(true);
   const [loading, setLoading] = useState(true);
@@ -94,6 +98,13 @@ export default function IdentityTaxInquiryStudentPage() {
       setPeriod(typeof data.period === "string" ? data.period : "");
       setInquiryTarget(data.inquiryTarget !== false);
       setStudent((data.student as StudentPayload["student"]) ?? null);
+      const stats = data.classStats as { total?: unknown; confirmed?: unknown } | undefined;
+      setClassStats({
+        total: typeof stats?.total === "number" ? stats.total : 0,
+        confirmed: typeof stats?.confirmed === "number" ? stats.confirmed : 0,
+      });
+      setInquiryOpenAt(typeof data.openAt === "number" && data.openAt > 0 ? data.openAt : null);
+      setInquiryCloseAt(typeof data.closeAt === "number" && data.closeAt > 0 ? data.closeAt : null);
       const current = (data.record as IdentityTaxInquiryRecord | null) ?? null;
       setRecord(current);
       setSelections(current?.identitySelections ?? []);
@@ -236,6 +247,16 @@ export default function IdentityTaxInquiryStudentPage() {
 
   const canEdit = !maintenance && windowState === "open" && Boolean(settings);
   const taxRequired = settings ? inquiryTarget && needsTaxInquiry(selections, settings) : false;
+  /** 班級完成率＝已確認 ÷ 應確認 × 100%，小數點第 3 位四捨五入（與教職員頁相同） */
+  const completionRate =
+    classStats.total > 0
+      ? `${((classStats.confirmed / classStats.total) * 100).toFixed(2)}%`
+      : "0.00%";
+  const formatInquiryTime = (value: number | null) => (value ? formatDateTime(value) : "未設定");
+  const inquiryWindowText =
+    inquiryOpenAt || inquiryCloseAt
+      ? `${formatInquiryTime(inquiryOpenAt)} ～ ${formatInquiryTime(inquiryCloseAt)}`
+      : "未設定";
   const activeUniqueOption = settings
     ? enabledIdentityOptions(settings).find(
         (option) =>
@@ -362,10 +383,8 @@ export default function IdentityTaxInquiryStudentPage() {
       <section className="border-themed bg-card rounded-lg p-4">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
-            <p className="text-t1 font-medium">
-              {student?.name || "—"}
-              <span className="text-t3 ml-2 text-sm font-normal">{student?.className || ""}</span>
-            </p>
+            <p className="text-t1 text-xl font-semibold">{student?.name || "—"}</p>
+            <p className="text-t2 mt-1 text-xl">{student?.className || ""}</p>
             <p className="text-t3 mt-1 text-sm">{period} 學期</p>
           </div>
           <div className="text-right text-sm">
@@ -392,6 +411,30 @@ export default function IdentityTaxInquiryStudentPage() {
             )}
           </div>
         </div>
+
+        <div className="border-themed bg-surface mt-3 rounded-md border p-3">
+          <p className="text-t2 text-xs font-medium">班級填寫情形</p>
+          <div className="mt-2 grid grid-cols-1 gap-2 text-sm sm:grid-cols-3">
+            {(
+              [
+                ["應確認", classStats.total],
+                ["已確認", classStats.confirmed],
+                ["完成率", completionRate],
+              ] as Array<[string, number | string]>
+            ).map(([label, value]) => (
+              <div
+                key={String(label)}
+                className="border-themed bg-card rounded-md border px-3 py-2"
+              >
+                <p className="text-t3 text-xs">{label}</p>
+                <p className="text-t1 text-lg font-semibold">{value}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <p className="text-t3 mt-3 text-sm">查調起訖時間：{inquiryWindowText}</p>
+
         {stripHtmlToText(settings.instructions).trim() && (
           <div className="border-themed bg-surface mt-3 rounded-md border p-3">
             <p className="text-t1 text-xs font-medium">實施說明</p>
@@ -399,21 +442,6 @@ export default function IdentityTaxInquiryStudentPage() {
           </div>
         )}
       </section>
-
-      {record?.taxInquiry.required && (
-        <section className="border-themed bg-card rounded-lg p-4 text-sm">
-          <p className="text-t1 font-medium">財稅查調</p>
-          <p className="text-t2 mt-1">
-            查調狀態：{TAX_INQUIRY_STATUS_LABELS[record.taxInquiry.status]}
-            {record.taxInquiry.updatedAt
-              ? `（${formatDateTime(record.taxInquiry.updatedAt)} 由 ${record.taxInquiry.updatedByName || "承辦"} 更新）`
-              : ""}
-          </p>
-          {record.taxInquiry.note && (
-            <p className="text-t3 mt-1 whitespace-pre-line text-xs">{record.taxInquiry.note}</p>
-          )}
-        </section>
-      )}
 
       <section className="border-themed bg-card rounded-lg p-4">
         <h3 className="text-t1 mb-3 font-medium">註冊身分別（可複選）</h3>

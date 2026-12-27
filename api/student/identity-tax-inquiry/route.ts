@@ -6,9 +6,12 @@ import { requireRole, toAuthResponse, type VerifiedSession } from "@/lib/dal";
 import { requireFeatureModuleEnabled } from "@/lib/module-gate";
 import { getCurrentPeriod } from "@/lib/settings-server";
 import {
+  buildInquiryRows,
   getRecord,
   getSettings,
+  listInquiryBatches,
   saveStudentRecord,
+  statsOf,
 } from "../../../lib/identity-tax-inquiry";
 import {
   MAINTENANCE_TITLE,
@@ -76,7 +79,8 @@ export async function GET(request: NextRequest) {
     }
 
     const settings = await getSettings();
-    const period = periodLabelOf(await getCurrentPeriod());
+    const periodInfo = await getCurrentPeriod();
+    const period = periodLabelOf(periodInfo);
     const windowState = windowStateOf(settings);
     const inquiryTarget = matchesInquiryTarget(settings.inquiryTargets, student);
 
@@ -91,13 +95,25 @@ export async function GET(request: NextRequest) {
           windowState,
           inquiryTarget,
           student: { name: student.name, className: student.className },
+          classStats: { total: 0, confirmed: 0 },
+          openAt: settings.openAt,
+          closeAt: settings.closeAt,
         },
         { headers: noStore }
       );
     }
 
-    // 學生只需自己的紀錄；不讀班級名冊（避免無謂的 Firestore 讀取）
-    const record = await getRecord(period, student.uid);
+    // 學生自己的紀錄＋班級填寫情形（與兼任導師相同的應確認／已確認統計）＋本次查調起訖時間
+    const [record, classRows, batches] = await Promise.all([
+      getRecord(period, student.uid),
+      student.classCode
+        ? buildInquiryRows({ period: periodInfo, classCode: student.classCode })
+        : Promise.resolve([]),
+      listInquiryBatches(),
+    ]);
+    const classStat = statsOf(classRows);
+    // 本次查調起訖時間取當期最新進行中的查調條目；沒有條目時退回舊版 settings 欄位
+    const activeBatch = batches.find((item) => item.status === "active" && item.period === period);
     return NextResponse.json(
       {
         success: true,
@@ -107,6 +123,9 @@ export async function GET(request: NextRequest) {
         windowState,
         inquiryTarget,
         student: { name: student.name, className: student.className },
+        classStats: { total: classStat.total, confirmed: classStat.confirmed },
+        openAt: activeBatch ? activeBatch.openAt : settings.openAt,
+        closeAt: activeBatch ? activeBatch.closeAt : settings.closeAt,
       },
       { headers: noStore }
     );
