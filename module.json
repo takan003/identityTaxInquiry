@@ -14,7 +14,7 @@
   "author": {
     "author": "takan003",
     "authorUrl": "https://github.com/takan003",
-    "version": "0.1.58",
+    "version": "0.1.59",
     "releasedAt": "2026-12-28"
   },
   "provides": { "student": true, "parent": true, "staff": true, "admin": true },
@@ -69,6 +69,14 @@
   ],
   "hooks": [],
   "changelog": [
+    {
+      "version": "0.1.59",
+      "releasedAt": "2026-12-28",
+      "notes": [
+        "學生端姓名與班級改為同一行顯示（字體維持放大），不再分成兩行。",
+        "學生端原本的「{學期} 學期」文字改用本次查調的標題（當期最新進行中的查調條目名稱）取代。"
+      ]
+    },
     {
       "version": "0.1.58",
       "releasedAt": "2026-12-28",

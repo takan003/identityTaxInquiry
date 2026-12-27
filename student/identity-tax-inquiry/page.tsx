@@ -46,6 +46,8 @@ export default function IdentityTaxInquiryStudentPage() {
   const [student, setStudent] = useState<StudentPayload["student"] | null>(null);
   const [windowState, setWindowState] = useState<IdentityWindowState>("unset");
   const [period, setPeriod] = useState("");
+  /** 本次查調標題（當期最新進行中的查調條目名稱） */
+  const [batchName, setBatchName] = useState("");
   /** 班級填寫情形（與兼任導師相同：應確認／已確認人數） */
   const [classStats, setClassStats] = useState({ total: 0, confirmed: 0 });
   /** 本次查調起訖時間（當期最新進行中查調條目設定的開放／截止時間） */
@@ -96,6 +98,7 @@ export default function IdentityTaxInquiryStudentPage() {
       setSettings((data.settings as IdentityTaxInquirySettings) ?? null);
       setWindowState((data.windowState as IdentityWindowState) ?? "unset");
       setPeriod(typeof data.period === "string" ? data.period : "");
+      setBatchName(typeof data.batchName === "string" ? data.batchName : "");
       setInquiryTarget(data.inquiryTarget !== false);
       setStudent((data.student as StudentPayload["student"]) ?? null);
       const stats = data.classStats as { total?: unknown; confirmed?: unknown } | undefined;
@@ -383,9 +386,11 @@ export default function IdentityTaxInquiryStudentPage() {
       <section className="border-themed bg-card rounded-lg p-4">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
-            <p className="text-t1 text-xl font-semibold">{student?.name || "—"}</p>
-            <p className="text-t2 mt-1 text-xl">{student?.className || ""}</p>
-            <p className="text-t3 mt-1 text-sm">{period} 學期</p>
+            <p className="text-t1 text-xl font-semibold">
+              {student?.name || "—"}
+              <span className="text-t2 ml-2 font-normal">{student?.className || ""}</span>
+            </p>
+            <p className="text-t3 mt-1 text-sm">{batchName || `${period} 學期`}</p>
           </div>
           <div className="text-right text-sm">
             <span
