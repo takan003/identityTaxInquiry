@@ -4,7 +4,9 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import AdSense from "@/components/AdSense";
 import Copyright from "@/components/Copyright";
+import RevealListCard from "@/components/RevealListCard";
 import Toast, { type ToastMessage } from "@/components/Toast";
+import { useDataSaver } from "@/lib/data-saver";
 import { logout } from "@/lib/session";
 import { fetchSettings } from "@/lib/settings-client";
 import { defaultSettings, type Settings } from "@/types/settings";
@@ -40,14 +42,22 @@ const TAX_STATUS_OPTIONS: Array<Exclude<TaxInquiryStatus, "none">> = ["pending",
 export default function IdentityTaxInquiryStaffPage() {
   const router = useRouter();
   const [systemSettings, setSystemSettings] = useState<Settings>(defaultSettings);
-  const [rows, setRows] = useState<InquiryRow[]>([]);
+  const { ready: saverReady, saverOn } = useDataSaver();
+  /** null＝省流模式尚未按下「顯示班級列表」（不載入名冊） */
+  const [rows, setRows] = useState<InquiryRow[] | null>(null);
   const [stats, setStats] = useState<InquiryStats>(EMPTY_STATS);
   const [roles, setRoles] = useState<StaffRoles | null>(null);
   const [settings, setSettings] = useState<IdentityTaxInquirySettings | null>(null);
   const [windowState, setWindowState] = useState<IdentityWindowState>("unset");
   const [period, setPeriod] = useState("");
   const [classCode, setClassCode] = useState("");
+  /** 本次查調名稱（當期最新進行中的查調條目） */
+  const [batchName, setBatchName] = useState("");
   const [filter, setFilter] = useState("");
+  const [appliedFilter, setAppliedFilter] = useState("");
+  /** 省流閘門：是否已按下「顯示班級列表」 */
+  const [revealed, setRevealed] = useState(false);
+  const [listLoading, setListLoading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [denied, setDenied] = useState("");
   const [target, setTarget] = useState<InquiryRow | null>(null);
@@ -56,33 +66,50 @@ export default function IdentityTaxInquiryStaffPage() {
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
-  const load = useCallback(async () => {
-    try {
-      const query = filter.trim() ? `?classCode=${encodeURIComponent(filter.trim())}` : "";
-      const response = await fetch(`/api/staff/identity-tax-inquiry${query}`, { cache: "no-store" });
-      const data = await response.json();
-      if (!response.ok || !data.success) {
-        setDenied(data.message || "讀取名冊失敗");
-        return;
+  const load = useCallback(
+    async (mode: "summary" | "full") => {
+      if (mode === "full") setListLoading(true);
+      try {
+        const params = new URLSearchParams();
+        if (appliedFilter) params.set("classCode", appliedFilter);
+        if (mode === "summary") params.set("summary", "count");
+        const qs = params.toString();
+        const response = await fetch(`/api/staff/identity-tax-inquiry${qs ? `?${qs}` : ""}`, {
+          cache: "no-store",
+        });
+        const data = await response.json();
+        if (!response.ok || !data.success) {
+          if (data?.roles) setRoles(data.roles as StaffRoles);
+          setDenied(data.message || "讀取名冊失敗");
+          setRows(mode === "full" ? [] : null);
+          return;
+        }
+        setDenied("");
+        setRows(
+          mode === "full" ? (Array.isArray(data.rows) ? (data.rows as InquiryRow[]) : []) : null
+        );
+        setStats((data.stats as InquiryStats) ?? EMPTY_STATS);
+        setRoles((data.roles as StaffRoles) ?? null);
+        setSettings((data.settings as IdentityTaxInquirySettings) ?? null);
+        setWindowState((data.windowState as IdentityWindowState) ?? "unset");
+        setPeriod(typeof data.period === "string" ? data.period : "");
+        setClassCode(typeof data.classCode === "string" ? data.classCode : "");
+        setBatchName(typeof data.batchName === "string" ? data.batchName : "");
+      } catch {
+        setToast({ kind: "error", text: "讀取名冊失敗" });
+      } finally {
+        if (mode === "full") setListLoading(false);
+        setLoading(false);
       }
-      setDenied("");
-      setRows(Array.isArray(data.rows) ? (data.rows as InquiryRow[]) : []);
-      setStats((data.stats as InquiryStats) ?? EMPTY_STATS);
-      setRoles((data.roles as StaffRoles) ?? null);
-      setSettings((data.settings as IdentityTaxInquirySettings) ?? null);
-      setWindowState((data.windowState as IdentityWindowState) ?? "unset");
-      setPeriod(typeof data.period === "string" ? data.period : "");
-      setClassCode(typeof data.classCode === "string" ? data.classCode : "");
-    } catch {
-      setToast({ kind: "error", text: "讀取名冊失敗" });
-    } finally {
-      setLoading(false);
-    }
-  }, [filter]);
+    },
+    [appliedFilter]
+  );
 
+  // 省流模式：先只取統計摘要與人數（不載入名冊列表），按下「顯示班級列表」才載入完整名冊
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (!saverReady) return;
+    void load(saverOn && !revealed ? "summary" : "full");
+  }, [load, saverReady, saverOn, revealed]);
 
   useEffect(() => {
     let cancelled = false;
@@ -123,7 +150,7 @@ export default function IdentityTaxInquiryStaffPage() {
       }
       setToast({ kind: "success", text: data.message || "已更新財稅查調狀態" });
       setTarget(null);
-      await load();
+      await load("full");
     } catch {
       setToast({ kind: "error", text: "更新失敗" });
     } finally {
@@ -169,12 +196,16 @@ export default function IdentityTaxInquiryStaffPage() {
   const hasRosterPermission = Boolean(
     roles?.permissions.includes("viewRecords") || roles?.permissions.includes("taxInquiry")
   );
-  /** 純兼導師（未具查看名冊／財稅查調權限）只需知道「應確認」與「已確認」兩個統計數字 */
+  /** 完成率＝已確認 ÷ 應確認 × 100%，小數點第 3 位四捨五入（顯示 2 位小數） */
+  const completionRate =
+    stats.total > 0 ? `${((stats.confirmed / stats.total) * 100).toFixed(2)}%` : "0.00%";
+  /** 純兼導師（未具查看名冊／財稅查調權限）只需知道「應確認」「已確認」與完成率 */
   const tutorSimpleStats = Boolean(roles?.isTutor) && !hasRosterPermission;
-  const statItems: Array<[string, number]> = tutorSimpleStats
+  const statItems: Array<[string, number | string]> = tutorSimpleStats
     ? [
         ["應確認", stats.total],
         ["已確認", stats.confirmed],
+        ["完成率", completionRate],
       ]
     : [
         ["應確認", stats.total],
@@ -184,6 +215,7 @@ export default function IdentityTaxInquiryStaffPage() {
         ["待查調", stats.taxPending],
         ["已查調", stats.taxDone],
         ["免查調", stats.taxExempt],
+        ["完成率", completionRate],
       ];
 
   if (loading) {
@@ -227,7 +259,7 @@ export default function IdentityTaxInquiryStaffPage() {
           <>
           <section
             className={`grid gap-2 text-sm ${
-              tutorSimpleStats ? "grid-cols-1 sm:grid-cols-2" : "grid-cols-2 sm:grid-cols-4"
+              tutorSimpleStats ? "grid-cols-1 sm:grid-cols-3" : "grid-cols-2 sm:grid-cols-4"
             }`}
           >
             {statItems.map(([label, value]) => (
@@ -250,7 +282,25 @@ export default function IdentityTaxInquiryStaffPage() {
                     placeholder="例：301"
                   />
                 </label>
-                <button type="button" className="btn-theme rounded px-3 py-2 text-sm" onClick={() => void load()}>
+                <button
+                  type="button"
+                  className="btn-theme rounded px-3 py-2 text-sm"
+                  onClick={() => {
+                    const nextFilter = filter.trim();
+                    if (saverOn) {
+                      if (revealed) {
+                        setRevealed(false);
+                        if (nextFilter !== appliedFilter) setAppliedFilter(nextFilter);
+                        return;
+                      }
+                      if (nextFilter === appliedFilter) void load("summary");
+                      else setAppliedFilter(nextFilter);
+                      return;
+                    }
+                    if (nextFilter === appliedFilter) void load("full");
+                    else setAppliedFilter(nextFilter);
+                  }}
+                >
                   查詢
                 </button>
               </div>
@@ -258,11 +308,26 @@ export default function IdentityTaxInquiryStaffPage() {
           )}
 
           <section className="border-themed bg-card rounded-lg p-4">
-            <h2 className="text-t1 mb-3 text-base font-semibold">確認名冊</h2>
+            <div className="mb-3">
+              <h2 className="text-t1 text-base font-semibold">確認名冊</h2>
+              {batchName && <p className="text-t3 mt-1 text-xs">本次查調：{batchName}</p>}
+            </div>
             {settings && stripHtmlToText(settings.instructions).trim() && (
               <RichTextContent html={settings.instructions} className="text-t3 mb-3 text-xs" />
             )}
-            {rows.length === 0 ? (
+            {saverOn && !revealed ? (
+              <div className="border border-themed bg-card rounded-lg">
+                <RevealListCard
+                  label="班級"
+                  onReveal={() => setRevealed(true)}
+                  summary={`${batchName ? `本次查調「${batchName}」：` : ""}共 ${stats.total} 位學生`}
+                />
+              </div>
+            ) : listLoading || rows === null ? (
+              <p className="text-t3 text-sm" role="status">
+                讀取班級名冊中…
+              </p>
+            ) : rows.length === 0 ? (
               <p className="text-t3 text-sm">目前沒有資料。</p>
             ) : (
               <div className="overflow-x-auto">

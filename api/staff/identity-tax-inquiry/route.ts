@@ -9,6 +9,7 @@ import { getCurrentPeriod } from "@/lib/settings-server";
 import {
   buildInquiryRows,
   getSettings,
+  listInquiryBatches,
   statsOf,
   updateTaxInquiry,
 } from "../../../lib/identity-tax-inquiry";
@@ -84,6 +85,7 @@ export async function GET(request: NextRequest) {
           windowState: windowStateOf(settings),
           rows: [],
           stats: statsOf([]),
+          batchName: "",
         },
         { headers: noStore }
       );
@@ -93,7 +95,15 @@ export async function GET(request: NextRequest) {
     const byPermission = roles.permissions.includes("viewRecords") || roles.permissions.includes("taxInquiry");
     const requested = request.nextUrl.searchParams.get("classCode")?.trim() || "";
     const classCode = roles.isTutor && !byPermission ? roles.classCode : requested || undefined;
-    const rows = await buildInquiryRows({ period: periodInfo, classCode });
+    // 省流模式：只回統計摘要與人數（不把名冊列表送到前端），按下「顯示班級列表」才另外載入
+    const summaryOnly = request.nextUrl.searchParams.get("summary") === "count";
+    const [rows, batches] = await Promise.all([
+      buildInquiryRows({ period: periodInfo, classCode }),
+      listInquiryBatches(),
+    ]);
+    // 本次查調名稱：當期最新一筆進行中的查調條目
+    const activeBatch = batches.find((item) => item.status === "active" && item.period === period);
+    const batchName = activeBatch?.name ?? "";
     return NextResponse.json(
       {
         success: true,
@@ -102,8 +112,9 @@ export async function GET(request: NextRequest) {
         period,
         windowState: windowStateOf(settings),
         classCode: classCode ?? "",
-        rows,
+        batchName,
         stats: statsOf(rows),
+        ...(summaryOnly ? { count: rows.length } : { rows }),
       },
       { headers: noStore }
     );
