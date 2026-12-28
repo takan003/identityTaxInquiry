@@ -14,7 +14,7 @@
   "author": {
     "author": "takan003",
     "authorUrl": "https://github.com/takan003",
-    "version": "0.1.65",
+    "version": "0.1.66",
     "releasedAt": "2026-12-28"
   },
   "provides": { "student": true, "parent": true, "staff": true, "admin": true },
@@ -71,6 +71,13 @@
   ],
   "hooks": [],
   "changelog": [
+    {
+      "version": "0.1.66",
+      "releasedAt": "2026-12-28",
+      "notes": [
+        "教職員查調進度頁套用與教職員頁一致的標準頁面外殼（系統／學校／學期頁首、標題、上下返回功能首頁與登出按鈕、頁尾版權與廣告區）。"
+      ]
+    },
     {
       "version": "0.1.65",
       "releasedAt": "2026-12-28",
