@@ -14,7 +14,7 @@
   "author": {
     "author": "takan003",
     "authorUrl": "https://github.com/takan003",
-    "version": "0.1.64",
+    "version": "0.1.65",
     "releasedAt": "2026-12-28"
   },
   "provides": { "student": true, "parent": true, "staff": true, "admin": true },
@@ -71,6 +71,13 @@
   ],
   "hooks": [],
   "changelog": [
+    {
+      "version": "0.1.65",
+      "releasedAt": "2026-12-28",
+      "notes": [
+        "修正教職員承辦人在管理卡片編輯查調對象時，年級／班級清單與個別學生搜尋誤打管理員 API 而顯示權限不足的問題，改走教職員承辦人 API。"
+      ]
+    },
     {
       "version": "0.1.64",
       "releasedAt": "2026-12-28",

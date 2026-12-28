@@ -1146,6 +1146,7 @@ export default function IdentityTaxInquiryAdminPage({
                 {editBatchId === batch.id && editForm && (
                   <div className="border-themed space-y-4 border-t px-3 pt-3 pb-3">
                     <InquiryTargetEditor
+                      apiBase={apiBase}
                       value={editForm.inquiryTargets}
                       onChange={(inquiryTargets) =>
                         setEditForm((prev) => (prev ? { ...prev, inquiryTargets } : prev))

@@ -11,9 +11,12 @@ import type {
 export default function InquiryTargetEditor({
   value,
   onChange,
+  apiBase = "/api/admin/identity-tax-inquiry",
 }: {
   value: InquiryTargetConfig;
   onChange: (next: InquiryTargetConfig) => void;
+  /** 管理 API 基底路徑（教職員承辦人使用 /api/staff/identity-tax-inquiry/manage） */
+  apiBase?: string;
 }) {
   const [targetOptions, setTargetOptions] = useState<InquiryTargetOptions | null>(null);
   const [targetOptionsError, setTargetOptionsError] = useState("");
@@ -35,7 +38,7 @@ export default function InquiryTargetEditor({
     setTargetOptionsLoading(true);
     setTargetOptionsError("");
     try {
-      const response = await fetch("/api/admin/identity-tax-inquiry?mode=target-options", {
+      const response = await fetch(`${apiBase}?mode=target-options`, {
         cache: "no-store",
       });
       const data = await response.json();
@@ -51,7 +54,7 @@ export default function InquiryTargetEditor({
     } finally {
       setTargetOptionsLoading(false);
     }
-  }, []);
+  }, [apiBase]);
 
   const update = (patch: Partial<InquiryTargetConfig>) => {
     onChange({ ...value, ...patch });
@@ -87,7 +90,7 @@ export default function InquiryTargetEditor({
       setStudentSearching(true);
       try {
         const response = await fetch(
-          `/api/admin/identity-tax-inquiry?mode=target-students&scope=${encodeURIComponent(scope)}`,
+          `${apiBase}?mode=target-students&scope=${encodeURIComponent(scope)}`,
           { cache: "no-store" }
         );
         const data = await response.json();
