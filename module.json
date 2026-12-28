@@ -14,7 +14,7 @@
   "author": {
     "author": "takan003",
     "authorUrl": "https://github.com/takan003",
-    "version": "0.1.61",
+    "version": "0.1.62",
     "releasedAt": "2026-12-28"
   },
   "provides": { "student": true, "parent": true, "staff": true, "admin": true },
@@ -71,6 +71,13 @@
   ],
   "hooks": [],
   "changelog": [
+    {
+      "version": "0.1.62",
+      "releasedAt": "2026-12-28",
+      "notes": [
+        "被指派為承辦人員的教職員，在教職員頁只顯示上方的管理卡片（管理規則、發起查調與查調條目），不再顯示下方一般教職員的統計、篩選與確認名冊區塊。"
+      ]
+    },
     {
       "version": "0.1.61",
       "releasedAt": "2026-12-28",

@@ -63,6 +63,13 @@ export default function IdentityTaxInquiryStaffPage() {
   const [revealed, setRevealed] = useState(false);
   const [listLoading, setListLoading] = useState(false);
   const [loading, setLoading] = useState(true);
+  /** 被指派為本模組承辦人員（具管理子權限）時，只顯示上方管理卡片，不顯示一般教職員區塊 */
+  const [managerAllowed, setManagerAllowed] = useState(false);
+  const [managerChecked, setManagerChecked] = useState(false);
+  const handleManagerAvailability = useCallback((allowed: boolean) => {
+    setManagerAllowed(allowed);
+    setManagerChecked(true);
+  }, []);
   const [denied, setDenied] = useState("");
   const [target, setTarget] = useState<InquiryRow | null>(null);
   const [taxStatus, setTaxStatus] = useState<Exclude<TaxInquiryStatus, "none">>("done");
@@ -229,7 +236,7 @@ export default function IdentityTaxInquiryStaffPage() {
         ["完成率", completionRate],
       ];
 
-  if (loading) {
+  if (loading || !managerChecked) {
     return (
       <div className="min-h-screen flex items-center justify-center">
         <p className="text-t3">載入中...</p>
@@ -261,8 +268,9 @@ export default function IdentityTaxInquiryStaffPage() {
 
       <hr className="content-width border-themed mb-4" />
 
-      <IdentityTaxInquiryManagerPanel />
+      <IdentityTaxInquiryManagerPanel onAvailabilityChange={handleManagerAvailability} />
 
+      {!managerAllowed && (
       <div className="content-width space-y-4 mb-8">
         {denied ? (
           <div className="alert-danger rounded-lg p-4 text-sm">{denied}</div>
@@ -426,6 +434,7 @@ export default function IdentityTaxInquiryStaffPage() {
           </>
         )}
       </div>
+      )}
 
       <hr className="content-width border-themed mb-4" />
 
@@ -441,7 +450,7 @@ export default function IdentityTaxInquiryStaffPage() {
         <Copyright mode={systemSettings.copyrightNotice ? "啟用" : "關閉"} />
       </div>
 
-      {target && batch && (
+      {!managerAllowed && target && batch && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4"
           style={{ backgroundColor: "rgba(0,0,0,0.45)" }}
