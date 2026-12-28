@@ -395,6 +395,18 @@ export interface InquiryTargetStudent {
 
 export const BATCH_NAME_MAX = 60;
 
+/** 舊版（批次隔離前）資料自動整理成舊版查調條目的固定 id 前綴 */
+export const LEGACY_BATCH_PREFIX = "legacy-";
+
+/** 舊版查調條目 id（依學期唯一） */
+export function legacyBatchIdOf(period: string): string {
+  return `${LEGACY_BATCH_PREFIX}${period}`;
+}
+
+export function isLegacyBatchId(id: string): boolean {
+  return typeof id === "string" && id.startsWith(LEGACY_BATCH_PREFIX);
+}
+
 export type InquiryBatchStatus = "active" | "archived";
 
 export const INQUIRY_BATCH_STATUS_LABELS: Record<InquiryBatchStatus, string> = {
@@ -472,9 +484,11 @@ export interface TaxInquiryState {
 }
 
 export interface IdentityTaxInquiryRecord {
-  /** doc id＝`${period}_${studentUid}` */
+  /** doc id：批次紀錄＝`${period}_${batchId}_${studentUid}`；舊版／舊版查調條目＝`${period}_${studentUid}` */
   id: string;
   period: string;
+  /** 所屬查調條目 id；舊版未分流紀錄為空字串 */
+  batchId: string;
   studentUid: string;
   studentName: string;
   grade: string;
@@ -1152,17 +1166,42 @@ export function parseRecordInput(
   };
 }
 
+/** 學生端可見的查調條目摘要（不暴露查調對象名單與建立者資訊） */
+export interface StudentInquiryBatch {
+  id: string;
+  name: string;
+  status: InquiryBatchStatus;
+  openAt: number | null;
+  closeAt: number | null;
+  instructions: string;
+}
+
+/** 學生端每個查調條目各自的紀錄與開放狀態 */
+export interface StudentInquiry {
+  batch: StudentInquiryBatch;
+  record: IdentityTaxInquiryRecord | null;
+  windowState: IdentityWindowState;
+  /** 是否符合此查調條目的查調對象（非對象僅能唯讀既有舊紀錄） */
+  inquiryTarget: boolean;
+  /** 班級填寫情形（此查調條目中同班查調對象的應確認／已確認人數） */
+  classStats: { total: number; confirmed: number };
+}
+
 export interface StudentPagePayload {
   success: boolean;
   maintenance?: boolean;
   message?: string;
   settings: IdentityTaxInquirySettings;
-  record: IdentityTaxInquiryRecord | null;
+  inquiries: StudentInquiry[];
   period: string;
-  windowState: IdentityWindowState;
-  /** 是否屬於本次查調對象 */
-  inquiryTarget?: boolean;
   student: { name: string; className: string };
+}
+
+/** 家長端每個查調條目各自的（遮蔽後）紀錄與開放狀態 */
+export interface ParentInquiry {
+  batch: StudentInquiryBatch;
+  record: IdentityTaxInquiryRecord | null;
+  windowState: IdentityWindowState;
 }
 
 export interface StaffRoles {

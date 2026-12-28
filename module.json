@@ -14,7 +14,7 @@
   "author": {
     "author": "takan003",
     "authorUrl": "https://github.com/takan003",
-    "version": "0.1.60",
+    "version": "0.1.61",
     "releasedAt": "2026-12-28"
   },
   "provides": { "student": true, "parent": true, "staff": true, "admin": true },
@@ -42,7 +42,9 @@
   "firestoreIndexes": [
     { "collection": "rosterStudents", "fields": ["academicYear", "semester", "classCode"] },
     { "collection": "rosterStudents", "fields": ["academicYear", "semester", "grade"] },
-    { "collection": "identityTaxInquiryRecords", "fields": ["period", "classCode"] }
+    { "collection": "rosterStudents", "fields": ["academicYear", "semester", "uid"] },
+    { "collection": "identityTaxInquiryRecords", "fields": ["period", "classCode"] },
+    { "collection": "identityTaxInquiryRecords", "fields": ["batchId", "classCode"] }
   ],
   "rateLimits": [
     { "key": "IDENTITY_TAX_INQUIRY_LIST", "limit": 120, "windowMs": 60000 },
@@ -69,6 +71,15 @@
   ],
   "hooks": [],
   "changelog": [
+    {
+      "version": "0.1.61",
+      "releasedAt": "2026-12-28",
+      "notes": [
+        "每次查調改為獨立造冊：學生確認紀錄改以查調條目分別儲存，各條目的查調對象、開放起訖與實施說明各自生效，不再共用同一份學期紀錄。",
+        "學生端可切換自己所屬的查調條目填寫或檢視（已封存為唯讀）；教職員端新增查調條目切換，教職員與家長端名冊、紀錄與查調狀態皆改依查調條目顯示。",
+        "管理端查調進度與匯出只包含該條目的查調對象；刪除條目會一併清除其學生紀錄；升級後既有舊版設定與紀錄會自動整理為「舊版查調」條目。"
+      ]
+    },
     {
       "version": "0.1.60",
       "releasedAt": "2026-12-28",

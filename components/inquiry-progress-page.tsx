@@ -252,6 +252,7 @@ export default function InquiryProgressPage({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "record:clear",
+          batchId,
           studentUid: clearTarget.studentUid,
         }),
       });
@@ -611,7 +612,7 @@ function ClearRecordDialog({
         確定要清空「{studentLabel}」的確認紀錄嗎？
       </p>
       <p className="text-t3 mt-1 text-xs">
-        清空後學生的註冊身分、財稅查調資料與確認狀態都會清除，需重新填寫；此動作無法復原。
+        清空後學生在此查調項目的註冊身分、財稅查調資料與確認狀態都會清除，需重新填寫；其他查調項目的紀錄不受影響。此動作無法復原。
       </p>
       <div className="mt-4 flex flex-wrap justify-end gap-2">
         <button

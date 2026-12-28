@@ -5,15 +5,19 @@ import { requireFeatureModuleEnabled } from "@/lib/module-gate";
 import { getFeatureModuleRoles } from "@/lib/feature-modules";
 import { getCurrentPeriod } from "@/lib/settings-server";
 import {
+  ensureLegacyBatch,
   getRecord,
   getSettings,
   linkedChildForParent,
+  listInquiryBatches,
   maskRecordForParent,
 } from "../../../lib/identity-tax-inquiry";
 import {
   IDENTITY_TAX_INQUIRY_VALUE,
+  matchesInquiryTarget,
   periodLabelOf,
   windowStateOf,
+  type ParentInquiry,
 } from "../../../types/identity-tax-inquiry";
 
 const noStore = { "Cache-Control": "no-store" };
@@ -23,7 +27,7 @@ function errorMessage(error: unknown, fallback: string): string {
   return fallback;
 }
 
-/** GET：家長唯讀查看綁定子女本學期的註冊身分確認（身分證字號遮蔽） */
+/** GET：家長唯讀查看綁定子女本學期各查調條目的註冊身分確認（身分證字號遮蔽） */
 export async function GET(request: NextRequest) {
   try {
     const limited = enforceRateLimit(
@@ -68,24 +72,55 @@ export async function GET(request: NextRequest) {
           success: true,
           maintenance: true,
           child: null,
-          record: null,
+          inquiries: [],
           settings,
           period,
-          windowState: windowStateOf(settings),
         },
         { headers: noStore }
       );
     }
 
-    const record = await getRecord(period, child.uid);
+    await ensureLegacyBatch(period, settings);
+    const batches = await listInquiryBatches(period);
+    const candidates = await Promise.all(
+      batches.map(async (batch) => ({
+        batch,
+        record: await getRecord(period, child.uid, batch.id),
+      }))
+    );
+    const inquiries: ParentInquiry[] = candidates
+      .filter(
+        ({ batch, record }) =>
+          record !== null || matchesInquiryTarget(batch.inquiryTargets, child)
+      )
+      .filter(({ batch, record }) => record !== null || batch.status === "active")
+      .sort((a, b) =>
+        a.batch.status === b.batch.status
+          ? b.batch.createdAt - a.batch.createdAt
+          : a.batch.status === "active"
+            ? -1
+            : 1
+      )
+      .map(({ batch, record }) => ({
+        batch: {
+          id: batch.id,
+          name: batch.name,
+          status: batch.status,
+          openAt: batch.openAt,
+          closeAt: batch.closeAt,
+          instructions: batch.instructions,
+        },
+        record: record ? maskRecordForParent(record) : null,
+        windowState: windowStateOf(batch),
+      }));
+
     return NextResponse.json(
       {
         success: true,
         child,
-        record: record ? maskRecordForParent(record) : null,
+        inquiries,
         settings,
         period,
-        windowState: windowStateOf(settings),
       },
       { headers: noStore }
     );

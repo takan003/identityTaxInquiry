@@ -7,7 +7,9 @@ import { managedModulesOf } from "@/lib/roster";
 import { requireFeatureModuleEnabled } from "@/lib/module-gate";
 import { getCurrentPeriod } from "@/lib/settings-server";
 import {
-  buildInquiryRows,
+  buildProgressRows,
+  ensureLegacyBatch,
+  getInquiryBatch,
   getSettings,
   listInquiryBatches,
   statsOf,
@@ -18,6 +20,7 @@ import {
   MAINTENANCE_TITLE,
   periodLabelOf,
   windowStateOf,
+  type IdentityTaxInquiryBatch,
   type StaffRoles,
 } from "../../../types/identity-tax-inquiry";
 
@@ -40,7 +43,7 @@ function staffRolesOf(session: VerifiedSession): StaffRoles {
   };
 }
 
-/** GET：本班（兼導師）或被指派權限者的確認名冊 `?classCode=` */
+/** GET：本班（兼導師）或被指派權限者的確認名冊 `?classCode=&batch=`（依查調條目） */
 export async function GET(request: NextRequest) {
   try {
     const limited = enforceRateLimit(
@@ -83,36 +86,56 @@ export async function GET(request: NextRequest) {
           roles,
           period,
           windowState: windowStateOf(settings),
+          batchName: "",
+          batches: [],
+          batch: null,
           rows: [],
           stats: statsOf([]),
-          batchName: "",
         },
         { headers: noStore }
       );
+    }
+
+    await ensureLegacyBatch(period, settings);
+    const allBatches = await listInquiryBatches(period);
+    const requestedBatch = request.nextUrl.searchParams.get("batch")?.trim() ?? "";
+    let batch: IdentityTaxInquiryBatch | null;
+    if (requestedBatch) {
+      batch = allBatches.find((item) => item.id === requestedBatch) ?? null;
+      if (!batch) {
+        return NextResponse.json(
+          { success: false, message: "查無此查調條目" },
+          { status: 404, headers: noStore }
+        );
+      }
+    } else {
+      batch = allBatches.find((item) => item.status === "active") ?? allBatches[0] ?? null;
     }
 
     // 兼導師且沒有「查看名冊」權限時，一律只讀自己班級
     const byPermission = roles.permissions.includes("viewRecords") || roles.permissions.includes("taxInquiry");
     const requested = request.nextUrl.searchParams.get("classCode")?.trim() || "";
     const classCode = roles.isTutor && !byPermission ? roles.classCode : requested || undefined;
-    // 省流模式：只回統計摘要與人數（不把名冊列表送到前端），按下「顯示班級列表」才另外載入
+    const rows = batch
+      ? await buildProgressRows({
+          period: periodInfo,
+          batch,
+          scope: classCode ? `class:${classCode}` : "all",
+        })
+      : [];
+    // 省流模式：只回傳統計與人數（不把名冊列表送到前端），按下「顯示班級列表」才載入
     const summaryOnly = request.nextUrl.searchParams.get("summary") === "count";
-    const [rows, batches] = await Promise.all([
-      buildInquiryRows({ period: periodInfo, classCode }),
-      listInquiryBatches(),
-    ]);
-    // 本次查調名稱：當期最新一筆進行中的查調條目
-    const activeBatch = batches.find((item) => item.status === "active" && item.period === period);
-    const batchName = activeBatch?.name ?? "";
     return NextResponse.json(
       {
         success: true,
         settings,
         roles,
         period,
-        windowState: windowStateOf(settings),
+        windowState: batch ? windowStateOf(batch) : windowStateOf(settings),
         classCode: classCode ?? "",
-        batchName,
+        batchName: batch?.name ?? "",
+        batch,
+        batches: allBatches,
         stats: statsOf(rows),
         ...(summaryOnly ? { count: rows.length } : { rows }),
       },
@@ -127,7 +150,7 @@ export async function GET(request: NextRequest) {
   }
 }
 
-/** POST：`{ studentUid, status: "pending"|"done"|"exempt", note }` 更新財稅查調狀態 */
+/** POST：`{ batchId, studentUid, status: "pending"|"done"|"exempt", note }` 更新該查調條目的財稅查調狀態 */
 export async function POST(request: NextRequest) {
   try {
     const limited = enforceRateLimit(
@@ -156,7 +179,7 @@ export async function POST(request: NextRequest) {
     }
 
     const roles = staffRolesOf(session as VerifiedSession);
-    // 兼導師只有唯讀查看本班確認名冊；更新查調狀態／備註須具「taxInquiry」子權限
+    // 兼導師只做唯讀查看本班確認名冊；更新查調狀態須具「taxInquiry」子權限
     if (!roles.permissions.includes("taxInquiry")) {
       return NextResponse.json(
         { success: false, message: "你沒有財稅查調作業權限。" },
@@ -165,12 +188,19 @@ export async function POST(request: NextRequest) {
     }
 
     const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+    const batchId = typeof body?.batchId === "string" ? body.batchId.trim() : "";
     const studentUid = typeof body?.studentUid === "string" ? body.studentUid.trim() : "";
     const status =
       body?.status === "done" || body?.status === "exempt" || body?.status === "pending"
         ? body.status
         : null;
     const note = typeof body?.note === "string" ? body.note : "";
+    if (!batchId || batchId.length > 128 || batchId.includes("/")) {
+      return NextResponse.json(
+        { success: false, message: "缺少或無效的查調條目編號" },
+        { status: 400, headers: noStore }
+      );
+    }
     if (!studentUid) {
       return NextResponse.json(
         { success: false, message: "缺少學生識別" },
@@ -184,14 +214,24 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const period = periodLabelOf(await getCurrentPeriod());
+    const batch = await getInquiryBatch(batchId);
+    if (!batch || batch.period !== period) {
+      return NextResponse.json(
+        { success: false, message: "查無此查調條目" },
+        { status: 404, headers: noStore }
+      );
+    }
+
     const result = await updateTaxInquiry({
-      period: periodLabelOf(await getCurrentPeriod()),
+      period: batch.period,
+      batchId: batch.id,
       studentUid,
       status,
       note,
       staffUid: session.uid,
       staffName: session.displayName || session.account,
-      // 具「taxInquiry」子權限者才能更新查調狀態／備註（可跨班）
+      // 具「taxInquiry」子權限者可跨班更新查調狀態
       scopeClassCode: null,
     });
     if (!result.ok) {
@@ -206,7 +246,7 @@ export async function POST(request: NextRequest) {
       role: session.role,
       action: "identity_tax_inquiry_tax_updated",
       ip: getClientIp(request),
-      details: `更新財稅查調狀態（${status}）：${result.record.studentName}`,
+      details: `更新財稅查調狀態（${batch.name}／${status}）：${result.record.studentName}`,
     });
 
     return NextResponse.json(

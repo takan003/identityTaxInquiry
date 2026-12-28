@@ -1377,8 +1377,8 @@ function BatchConfirmDialog({
       </p>
       <p className="text-t3 mt-1 text-xs">
         {archive
-          ? "封存後條目仍會保留在列表，只是標示為已封存。"
-          : "刪除後無法復原。"}
+          ? "封存後條目與學生紀錄仍會保留供查閱，但學生端改為唯讀、無法再修改。"
+          : "刪除後此查調條目與其底下所有學生的確認紀錄都會一併刪除，且無法復原。"}
       </p>
       <div className="mt-4 flex flex-wrap justify-end gap-2">
         <button

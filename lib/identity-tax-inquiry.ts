@@ -19,8 +19,11 @@ import {
   TAX_SUBJECT_LABELS,
   buildStats,
   formatDateTime,
+  isLegacyBatchId,
+  legacyBatchIdOf,
   makeId,
   maskIdNumber,
+  matchesInquiryTarget,
   needsTaxInquiry,
   normalizeBatchName,
   normalizeInquiryTargets,
@@ -61,8 +64,14 @@ function batchesRef() {
   return scopedDb("identityTaxInquiry").collection(BATCHES_COLLECTION);
 }
 
-export function recordDocId(period: string, studentUid: string): string {
-  return `${period}_${studentUid}`;
+/**
+ * 紀錄文件 id：
+ * - 新批次：`{period}_{batchId}_{uid}`
+ * - 舊版／舊版查調條目：`{period}_{uid}`（不搬移舊文件，直接沿用）
+ */
+export function recordDocId(period: string, studentUid: string, batchId?: string): string {
+  if (!batchId || isLegacyBatchId(batchId)) return `${period}_${studentUid}`;
+  return `${period}_${batchId}_${studentUid}`;
 }
 
 /** 讀設定（缺檔即建預設值：lazy init） */
@@ -119,12 +128,74 @@ export type InquiryBatchResult =
   | { ok: true; batch: IdentityTaxInquiryBatch }
   | { ok: false; status: 400 | 404; message: string };
 
-/** 列出所有發起查調條目（含已封存；新到舊） */
-export async function listInquiryBatches(): Promise<IdentityTaxInquiryBatch[]> {
+/** 列出發起查調條目（含已封存；新到舊）；可只列指定學期 */
+export async function listInquiryBatches(period?: string): Promise<IdentityTaxInquiryBatch[]> {
   const snap = await batchesRef().get();
   return snap.docs
     .map((doc) => readBatch(doc.id, (doc.data() || {}) as Record<string, unknown>))
+    .filter((batch) => !period || batch.period === period)
     .sort((a, b) => b.createdAt - a.createdAt || b.updatedAt - a.updatedAt);
+}
+
+/** 讀取指定學期尚未分流（沒有 batchId）的舊版紀錄 */
+async function loadLegacyRecords(period: string, classCode?: string): Promise<IdentityTaxInquiryRecord[]> {
+  let query = recordsRef().where("period", "==", period);
+  if (classCode) query = query.where("classCode", "==", classCode);
+  const snap = await query.limit(classCode ? 200 : 1000).get();
+  return snap.docs
+    .map((doc) => readRecord(doc.id, (doc.data() || {}) as Record<string, unknown>))
+    .filter((record) => !record.batchId);
+}
+
+/**
+ * 升級相容：若現行學期有舊版設定（settings 的舊欄位）或舊版紀錄，
+ * 自動建立固定的「舊版查調」條目（id＝`legacy-{period}`），沿用同一份舊紀錄文件。
+ * 新裝環境（沒有舊設定、沒有舊紀錄）不會建立。可重複呼叫。
+ */
+export async function ensureLegacyBatch(
+  period: string,
+  settings?: IdentityTaxInquirySettings
+): Promise<IdentityTaxInquiryBatch | null> {
+  const id = legacyBatchIdOf(period);
+  const snap = await batchesRef().doc(id).get();
+  if (snap.exists) return readBatch(snap.id, (snap.data() || {}) as Record<string, unknown>);
+  const current = settings ?? (await getSettings());
+  const hasLegacySettings =
+    current.openAt !== null ||
+    current.closeAt !== null ||
+    Boolean(current.instructions && current.instructions.trim()) ||
+    current.inquiryTargets?.allSchool === false;
+  if (!hasLegacySettings) {
+    const hasLegacyRecords = await cachedRead(
+      `${CACHE_PREFIX}legacy-records:${period}`,
+      await ttlMs(),
+      async () => (await loadLegacyRecords(period)).length > 0
+    );
+    if (!hasLegacyRecords) return null;
+  }
+  const now = Date.now();
+  const batch: IdentityTaxInquiryBatch = {
+    id,
+    name: `舊版查調（${period}）`,
+    period,
+    status: "active",
+    inquiryTargets: normalizeInquiryTargets(current.inquiryTargets),
+    openAt: current.openAt,
+    closeAt: current.closeAt,
+    instructions: current.instructions ?? "",
+    createdAt: current.updatedAt > 0 ? current.updatedAt : now,
+    createdBy: "system",
+    createdByName: "舊版資料（系統移轉）",
+    updatedAt: now,
+    updatedBy: "system",
+    updatedByName: "舊版資料（系統移轉）",
+    archivedAt: null,
+    archivedBy: "",
+    archivedByName: "",
+  };
+  await batchesRef().doc(batch.id).set(batch);
+  invalidateReadCache(CACHE_PREFIX);
+  return batch;
 }
 
 export async function getInquiryBatch(id: string): Promise<IdentityTaxInquiryBatch | null> {
@@ -177,6 +248,7 @@ export async function createInquiryBatch(input: {
     archivedByName: "",
   };
   await batchesRef().doc(batch.id).set(batch);
+  invalidateReadCache(CACHE_PREFIX);
   return { ok: true, batch };
 }
 
@@ -218,6 +290,7 @@ export async function updateInquiryBatch(input: {
     updatedByName: input.actorName,
   };
   await batchesRef().doc(batch.id).set(batch);
+  invalidateReadCache(CACHE_PREFIX);
   return { ok: true, batch };
 }
 
@@ -243,7 +316,28 @@ export async function archiveInquiryBatch(input: {
     updatedByName: input.actorName,
   };
   await batchesRef().doc(batch.id).set(batch);
+  invalidateReadCache(CACHE_PREFIX);
   return { ok: true, batch };
+}
+
+/** 刪除某查調條目底下所有學生紀錄（刪除條目時一併清除，避免留下孤兒個資） */
+async function deleteBatchRecords(batch: IdentityTaxInquiryBatch): Promise<void> {
+  const legacy = isLegacyBatchId(batch.id);
+  for (let round = 0; round < 10; round += 1) {
+    const snap = legacy
+      ? await recordsRef().where("period", "==", batch.period).limit(1000).get()
+      : await recordsRef().where("batchId", "==", batch.id).limit(1000).get();
+    const targets = snap.docs.filter((doc) => {
+      if (!legacy) return true;
+      const data = (doc.data() || {}) as Record<string, unknown>;
+      return !data.batchId;
+    });
+    for (const doc of targets) {
+      await recordsRef().doc(doc.id).delete();
+    }
+    if (legacy || snap.docs.length < 1000 || targets.length === 0) break;
+  }
+  invalidateReadCache(CACHE_PREFIX);
 }
 
 export async function deleteInquiryBatch(id: string): Promise<
@@ -251,7 +345,10 @@ export async function deleteInquiryBatch(id: string): Promise<
 > {
   const snap = await batchesRef().doc(id).get();
   if (!snap.exists) return { ok: false, status: 404, message: "查無此查調條目" };
+  const batch = readBatch(snap.id, (snap.data() || {}) as Record<string, unknown>);
+  await deleteBatchRecords(batch);
   await batchesRef().doc(id).delete();
+  invalidateReadCache(CACHE_PREFIX);
   return { ok: true };
 }
 
@@ -345,6 +442,7 @@ function readRecord(id: string, raw: Record<string, unknown>): IdentityTaxInquir
   return {
     id,
     period: str(raw.period),
+    batchId: str(raw.batchId),
     studentUid: str(raw.studentUid),
     studentName: str(raw.studentName),
     grade: str(raw.grade),
@@ -368,9 +466,10 @@ function readRecord(id: string, raw: Record<string, unknown>): IdentityTaxInquir
 
 export async function getRecord(
   period: string,
-  studentUid: string
+  studentUid: string,
+  batchId?: string
 ): Promise<IdentityTaxInquiryRecord | null> {
-  const snap = await recordsRef().doc(recordDocId(period, studentUid)).get();
+  const snap = await recordsRef().doc(recordDocId(period, studentUid, batchId)).get();
   if (!snap.exists) return null;
   return readRecord(snap.id, (snap.data() || {}) as Record<string, unknown>);
 }
@@ -379,9 +478,11 @@ export type SaveRecordResult =
   | { ok: true; record: IdentityTaxInquiryRecord }
   | { ok: false; status: 400 | 403 | 409; message: string };
 
-/** 學生儲存草稿或送出確認（僅在開放期間內可寫） */
+/** 學生儲存草稿或送出確認（僅在開放期間內可寫；有 batch 時依該查調條目的起訖與對象） */
 export async function saveStudentRecord(input: {
   period: string;
+  /** 所屬查調條目（省略時為舊版相容模式：依 settings 舊欄位與舊紀錄文件） */
+  batch?: IdentityTaxInquiryBatch | null;
   student: { uid: string; name: string; grade: string; classCode: string; className: string };
   value: RecordInput;
   confirm: boolean;
@@ -394,15 +495,21 @@ export async function saveStudentRecord(input: {
   if (input.confirm && input.value.personalDataConsentVersion !== PERSONAL_DATA_CONSENT_VERSION) {
     return { ok: false, status: 400, message: "請閱讀並同意本次個人資料授權後再送出確認" };
   }
-  const { openAt, closeAt } = input.settings;
+  const batch = input.batch ?? null;
+  if (batch && batch.status !== "active") {
+    return { ok: false, status: 409, message: "此查調已封存，無法修改" };
+  }
+  const { openAt, closeAt } = batch ?? input.settings;
   if (openAt === null) return { ok: false, status: 409, message: "學校尚未設定確認期間" };
   if (now < openAt) return { ok: false, status: 409, message: "尚未到確認期間" };
   if (closeAt !== null && now > closeAt) {
     return { ok: false, status: 409, message: "已超過確認期間，無法修改" };
   }
 
-  const id = recordDocId(input.period, input.student.uid);
-  const existing = await getRecord(input.period, input.student.uid);
+  const recordPeriod = batch?.period || input.period;
+  const recordBatchId = batch && !isLegacyBatchId(batch.id) ? batch.id : "";
+  const id = recordDocId(recordPeriod, input.student.uid, batch?.id);
+  const existing = await getRecord(recordPeriod, input.student.uid, batch?.id);
   const required =
     input.taxTarget !== false && needsTaxInquiry(input.value.identitySelections, input.settings);
   const previousTax = existing?.taxInquiry;
@@ -420,7 +527,8 @@ export async function saveStudentRecord(input: {
 
   const record: IdentityTaxInquiryRecord = {
     id,
-    period: input.period,
+    period: recordPeriod,
+    batchId: recordBatchId,
     studentUid: input.student.uid,
     studentName: input.student.name,
     grade: input.student.grade,
@@ -453,12 +561,13 @@ export type ClearStudentRecordResult =
   | { ok: true; record: IdentityTaxInquiryRecord }
   | { ok: false; status: 404; message: string };
 
-/** 管理員清空學生某學期的確認紀錄（刪除紀錄文件並失效快取） */
+/** 管理員清空學生某查調條目（省略 batchId 時為舊版紀錄）的確認紀錄（刪除紀錄文件並失效快取） */
 export async function clearStudentRecord(input: {
   period: string;
   studentUid: string;
+  batchId?: string;
 }): Promise<ClearStudentRecordResult> {
-  const record = await getRecord(input.period, input.studentUid);
+  const record = await getRecord(input.period, input.studentUid, input.batchId);
   if (!record) return { ok: false, status: 404, message: "查無此學生的確認紀錄" };
   await recordsRef().doc(record.id).delete();
   invalidateReadCache(CACHE_PREFIX);
@@ -469,9 +578,10 @@ export type UpdateTaxInquiryResult =
   | { ok: true; record: IdentityTaxInquiryRecord }
   | { ok: false; status: 403 | 404 | 409; message: string };
 
-/** 教職員更新財稅查調狀態（scopeClassCode 有值＝只限該班） */
+/** 教職員更新財稅查調狀態（scopeClassCode 有值＝只限該班；省略 batchId 時為舊版紀錄） */
 export async function updateTaxInquiry(input: {
   period: string;
+  batchId?: string;
   studentUid: string;
   status: Exclude<TaxInquiryStatus, "none">;
   note: string;
@@ -481,7 +591,7 @@ export async function updateTaxInquiry(input: {
   now?: number;
 }): Promise<UpdateTaxInquiryResult> {
   const now = input.now ?? Date.now();
-  const record = await getRecord(input.period, input.studentUid);
+  const record = await getRecord(input.period, input.studentUid, input.batchId);
   if (!record) return { ok: false, status: 404, message: "查無此學生的確認紀錄" };
   if (input.scopeClassCode && record.classCode !== input.scopeClassCode) {
     return { ok: false, status: 403, message: "此學生不在你的班級範圍內" };
@@ -506,19 +616,31 @@ export async function updateTaxInquiry(input: {
   return { ok: true, record: next };
 }
 
-/** 讀本學期已有確認紀錄（可依班級過濾） */
+/**
+ * 讀取確認紀錄（可依班級過濾）：
+ * - 省略 batchId 或傳舊版查調條目 id：只讀沒有 batchId 的舊版紀錄
+ * - 傳一般查調條目 id：只讀該條目的紀錄
+ */
 export async function listRecords(
   period: string,
-  classCode?: string
+  classCode?: string,
+  batchId?: string
 ): Promise<IdentityTaxInquiryRecord[]> {
-  const key = `${CACHE_PREFIX}records:${period}:${classCode ?? "all"}`;
+  const legacy = !batchId || isLegacyBatchId(batchId);
+  const key = `${CACHE_PREFIX}records:${legacy ? "legacy" : batchId}:${period}:${classCode ?? "all"}`;
   return cachedRead(key, await ttlMs(), async () => {
-    let query = recordsRef().where("period", "==", period);
-    if (classCode) query = query.where("classCode", "==", classCode);
-    const snap = await query.limit(classCode ? 200 : 1000).get();
-    return snap.docs
-      .map((doc) => readRecord(doc.id, (doc.data() || {}) as Record<string, unknown>))
-      .sort((a, b) => a.studentName.localeCompare(b.studentName, "zh-Hant"));
+    let records: IdentityTaxInquiryRecord[];
+    if (legacy) {
+      records = await loadLegacyRecords(period, classCode);
+    } else {
+      let query = recordsRef().where("batchId", "==", batchId);
+      if (classCode) query = query.where("classCode", "==", classCode);
+      const snap = await query.limit(classCode ? 200 : 1000).get();
+      records = snap.docs.map((doc) =>
+        readRecord(doc.id, (doc.data() || {}) as Record<string, unknown>)
+      );
+    }
+    return records.sort((a, b) => a.studentName.localeCompare(b.studentName, "zh-Hant"));
   });
 }
 
@@ -662,7 +784,64 @@ export async function loadTargetStudents(
   });
 }
 
-/** 名冊＋確認紀錄合併（教職員／管理端名冊） */
+/** 依 uid 清單讀當期名冊（每批 30 筆 `in` 查詢） */
+async function loadRosterByUids(period: SchoolPeriod, uids: string[]): Promise<RosterStudent[]> {
+  const unique = [...new Set(uids.map((value) => value.trim()).filter(Boolean))].sort();
+  if (unique.length === 0) return [];
+  const key = `${CACHE_PREFIX}roster-uids:${period.academicYear}-${period.semester}:${unique.join(",")}`;
+  return cachedRead(key, await ttlMs(), async () => {
+    const students: RosterStudent[] = [];
+    for (let index = 0; index < unique.length; index += 30) {
+      const chunk = unique.slice(index, index + 30);
+      const snap = await scopedDb("identityTaxInquiry")
+        .collection(rosterCollection("student"))
+        .where("academicYear", "==", period.academicYear)
+        .where("semester", "==", period.semester)
+        .where("uid", "in", chunk)
+        .limit(100)
+        .get();
+      for (const doc of snap.docs) {
+        const student = rosterStudentOf(doc.data() as Record<string, unknown>);
+        if (student) students.push(student);
+      }
+    }
+    return sortRosterStudents(students);
+  });
+}
+
+/**
+ * 某查調條目的查調對象學生（當期名冊）：
+ * 全校＝當期全校名冊；否則以年級／班級／個別學生（多選聯集）分批讀取後合併去重。
+ */
+export async function loadBatchTargetStudents(
+  period: SchoolPeriod,
+  targets: InquiryTargetConfig
+): Promise<RosterStudent[]> {
+  const normalized = normalizeInquiryTargets(targets);
+  if (normalized.allSchool) return loadTargetStudents(period, "all");
+  const grades = [...normalized.grades].sort();
+  const classes = [...normalized.classes].sort();
+  const students = [...normalized.students].sort();
+  const key = `${CACHE_PREFIX}batch-target-students:${period.academicYear}-${period.semester}:${JSON.stringify([
+    grades,
+    classes,
+    students,
+  ])}`;
+  return cachedRead(key, await ttlMs(), async () => {
+    const [gradeLists, classLists, uidList] = await Promise.all([
+      Promise.all(grades.map((grade) => loadTargetStudents(period, `grade:${grade}`))),
+      Promise.all(classes.map((code) => loadClassStudents(period, code))),
+      loadRosterByUids(period, students),
+    ]);
+    const byUid = new Map<string, RosterStudent>();
+    for (const student of [...gradeLists.flat(), ...classLists.flat(), ...uidList]) {
+      if (!byUid.has(student.uid)) byUid.set(student.uid, student);
+    }
+    return sortRosterStudents([...byUid.values()]);
+  });
+}
+
+/** 名冊＋確認紀錄合併（舊版相容：只讀沒有 batchId 的舊版紀錄） */
 export async function buildInquiryRows(input: {
   period: SchoolPeriod;
   classCode?: string;
@@ -743,34 +922,65 @@ export function normalizeProgressScope(raw: string | null | undefined): string |
   return `${text.slice(0, text.indexOf(":"))}:${value}`;
 }
 
-/** 以 count 聚合取得指定範圍的學生總數（省流摘要用，不讀名冊文件） */
-export async function countProgressRows(period: SchoolPeriod, scope: string): Promise<number> {
-  let query = scopedDb("identityTaxInquiry")
-    .collection(rosterCollection("student"))
-    .where("academicYear", "==", period.academicYear)
-    .where("semester", "==", period.semester);
-  if (scope.startsWith("grade:")) {
-    query = query.where("grade", "==", scope.slice("grade:".length));
-  } else if (scope.startsWith("class:")) {
-    query = query.where("classCode", "==", scope.slice("class:".length));
-  }
-  const snap = await query.count().get();
-  return snap.data().count;
+function matchesProgressScope(
+  item: { grade?: string; classCode?: string },
+  scope: string
+): boolean {
+  if (scope === "all") return true;
+  if (scope.startsWith("grade:")) return (item.grade ?? "") === scope.slice("grade:".length);
+  if (scope.startsWith("class:")) return (item.classCode ?? "") === scope.slice("class:".length);
+  return false;
 }
 
-/** 建立某次查調的進度名冊（依檢視範圍讀取當期名冊＋確認紀錄） */
+/**
+ * 以 count 聚合取得指定範圍的學生總數（省流摘要用）：
+ * - 查調對象為全校：維持 count 聚合（不讀名冊文件）
+ * - 查調對象為特定年級／班級／學生：需與對象取交集，改以（已快取的）查調對象名冊計算
+ */
+export async function countProgressRows(
+  period: SchoolPeriod,
+  batch: IdentityTaxInquiryBatch,
+  scope: string
+): Promise<number> {
+  if (normalizeInquiryTargets(batch.inquiryTargets).allSchool) {
+    let query = scopedDb("identityTaxInquiry")
+      .collection(rosterCollection("student"))
+      .where("academicYear", "==", period.academicYear)
+      .where("semester", "==", period.semester);
+    if (scope.startsWith("grade:")) {
+      query = query.where("grade", "==", scope.slice("grade:".length));
+    } else if (scope.startsWith("class:")) {
+      query = query.where("classCode", "==", scope.slice("class:".length));
+    }
+    const snap = await query.count().get();
+    return snap.data().count;
+  }
+  const students = await loadBatchTargetStudents(period, batch.inquiryTargets);
+  return students.filter((student) => matchesProgressScope(student, scope)).length;
+}
+
+/**
+ * 建立某次查調的進度名冊：
+ * 只包含該查調條目的查調對象，且只合併該條目自己的學生確認紀錄。
+ */
 export async function buildProgressRows(input: {
   period: SchoolPeriod;
+  batch: IdentityTaxInquiryBatch;
   scope: string;
 }): Promise<InquiryRow[]> {
   const label = periodLabelOf(input.period);
+  const batch = input.batch;
+  const recordPeriod = batch.period || label;
   const classCode = input.scope.startsWith("class:")
     ? input.scope.slice("class:".length)
     : undefined;
-  const [students, records] = await Promise.all([
-    loadTargetStudents(input.period, input.scope),
-    listRecords(label, classCode),
+  const [targetStudents, records] = await Promise.all([
+    loadBatchTargetStudents(input.period, batch.inquiryTargets),
+    listRecords(recordPeriod, classCode, batch.id),
   ]);
+  const students = targetStudents.filter((student) =>
+    matchesProgressScope(student, input.scope)
+  );
   const byUid = new Map(records.map((record) => [record.studentUid, record]));
   const rows: InquiryRow[] = [];
   const seen = new Set<string>();
@@ -802,7 +1012,14 @@ export async function buildProgressRows(input: {
   }
   for (const record of records) {
     if (seen.has(record.studentUid)) continue;
-    if (input.scope.startsWith("grade:") && record.grade !== input.scope.slice("grade:".length)) {
+    if (!matchesProgressScope(record, input.scope)) continue;
+    if (
+      !matchesInquiryTarget(batch.inquiryTargets, {
+        uid: record.studentUid,
+        grade: record.grade,
+        classCode: record.classCode,
+      })
+    ) {
       continue;
     }
     seen.add(record.studentUid);

@@ -16,10 +16,11 @@ import { stripHtmlToText } from "../../lib/rich-text";
 import {
   CONFIRMATION_STATUS_LABELS,
   IDENTITY_WINDOW_LABELS,
+  INQUIRY_BATCH_STATUS_LABELS,
   TAX_INQUIRY_STATUS_LABELS,
   formatDateTime,
   summarizeSelections,
-  type IdentityTaxInquirySettings,
+  type IdentityTaxInquiryBatch,
   type IdentityWindowState,
   type InquiryRow,
   type InquiryStats,
@@ -47,12 +48,15 @@ export default function IdentityTaxInquiryStaffPage() {
   const [rows, setRows] = useState<InquiryRow[] | null>(null);
   const [stats, setStats] = useState<InquiryStats>(EMPTY_STATS);
   const [roles, setRoles] = useState<StaffRoles | null>(null);
-  const [settings, setSettings] = useState<IdentityTaxInquirySettings | null>(null);
   const [windowState, setWindowState] = useState<IdentityWindowState>("unset");
   const [period, setPeriod] = useState("");
   const [classCode, setClassCode] = useState("");
-  /** 本次查調名稱（當期最新進行中的查調條目） */
+  /** 本次查調名稱（所選查調條目） */
   const [batchName, setBatchName] = useState("");
+  /** 當期查調條目清單與目前選取的條目 */
+  const [batches, setBatches] = useState<IdentityTaxInquiryBatch[]>([]);
+  const [batch, setBatch] = useState<IdentityTaxInquiryBatch | null>(null);
+  const [batchId, setBatchId] = useState("");
   const [filter, setFilter] = useState("");
   const [appliedFilter, setAppliedFilter] = useState("");
   /** 省流閘門：是否已按下「顯示班級列表」 */
@@ -72,6 +76,7 @@ export default function IdentityTaxInquiryStaffPage() {
       try {
         const params = new URLSearchParams();
         if (appliedFilter) params.set("classCode", appliedFilter);
+        if (batchId) params.set("batch", batchId);
         if (mode === "summary") params.set("summary", "count");
         const qs = params.toString();
         const response = await fetch(`/api/staff/identity-tax-inquiry${qs ? `?${qs}` : ""}`, {
@@ -90,11 +95,12 @@ export default function IdentityTaxInquiryStaffPage() {
         );
         setStats((data.stats as InquiryStats) ?? EMPTY_STATS);
         setRoles((data.roles as StaffRoles) ?? null);
-        setSettings((data.settings as IdentityTaxInquirySettings) ?? null);
         setWindowState((data.windowState as IdentityWindowState) ?? "unset");
         setPeriod(typeof data.period === "string" ? data.period : "");
         setClassCode(typeof data.classCode === "string" ? data.classCode : "");
         setBatchName(typeof data.batchName === "string" ? data.batchName : "");
+        setBatches(Array.isArray(data.batches) ? (data.batches as IdentityTaxInquiryBatch[]) : []);
+        setBatch((data.batch as IdentityTaxInquiryBatch | null) ?? null);
       } catch {
         setToast({ kind: "error", text: "讀取名冊失敗" });
       } finally {
@@ -102,7 +108,7 @@ export default function IdentityTaxInquiryStaffPage() {
         setLoading(false);
       }
     },
-    [appliedFilter]
+    [appliedFilter, batchId]
   );
 
   // 省流模式：先只取統計摘要與人數（不載入名冊列表），按下「顯示班級列表」才載入完整名冊
@@ -135,13 +141,18 @@ export default function IdentityTaxInquiryStaffPage() {
   };
 
   const saveTax = async () => {
-    if (!target || saving) return;
+    if (!target || !batch || saving) return;
     setSaving(true);
     try {
       const response = await fetch("/api/staff/identity-tax-inquiry", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ studentUid: target.studentUid, status: taxStatus, note: taxNote }),
+        body: JSON.stringify({
+          batchId: batch.id,
+          studentUid: target.studentUid,
+          status: taxStatus,
+          note: taxNote,
+        }),
       });
       const data = await response.json();
       if (!response.ok || !data.success) {
@@ -257,6 +268,26 @@ export default function IdentityTaxInquiryStaffPage() {
           <div className="alert-danger rounded-lg p-4 text-sm">{denied}</div>
         ) : (
           <>
+          {batches.length > 0 && (
+            <section className="border-themed bg-card rounded-lg p-3">
+              <label className="text-sm">
+                <span className="text-t2 mb-1 block text-xs">查調條目</span>
+                <select
+                  className="input-theme w-full max-w-full rounded px-3 py-2 text-sm sm:w-96"
+                  value={batchId || batch?.id || ""}
+                  onChange={(event) => setBatchId(event.target.value)}
+                  aria-label="選擇查調條目"
+                >
+                  {batches.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name}（{INQUIRY_BATCH_STATUS_LABELS[item.status]}）
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </section>
+          )}
+
           <section
             className={`grid gap-2 text-sm ${
               tutorSimpleStats ? "grid-cols-1 sm:grid-cols-3" : "grid-cols-2 sm:grid-cols-4"
@@ -312,8 +343,8 @@ export default function IdentityTaxInquiryStaffPage() {
               <h2 className="text-t1 text-base font-semibold">確認名冊</h2>
               {batchName && <p className="text-t3 mt-1 text-xs">本次查調：{batchName}</p>}
             </div>
-            {settings && stripHtmlToText(settings.instructions).trim() && (
-              <RichTextContent html={settings.instructions} className="text-t3 mb-3 text-xs" />
+            {batch && stripHtmlToText(batch.instructions).trim() && (
+              <RichTextContent html={batch.instructions} className="text-t3 mb-3 text-xs" />
             )}
             {saverOn && !revealed ? (
               <div className="border border-themed bg-card rounded-lg">
@@ -410,7 +441,7 @@ export default function IdentityTaxInquiryStaffPage() {
         <Copyright mode={systemSettings.copyrightNotice ? "啟用" : "關閉"} />
       </div>
 
-      {target && (
+      {target && batch && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4"
           style={{ backgroundColor: "rgba(0,0,0,0.45)" }}
@@ -424,6 +455,7 @@ export default function IdentityTaxInquiryStaffPage() {
             <h2 id="tax-modal-title" className="text-t1 text-base font-semibold">
               更新財稅查調：{target.studentName}
             </h2>
+            <p className="text-t3 mt-1 text-xs">查調條目：{batch.name}</p>
             <p className="text-t3 mt-1 text-xs">
               查調證號：
               {target.father.idNumber ||

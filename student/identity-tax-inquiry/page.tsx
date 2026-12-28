@@ -14,6 +14,7 @@ import { defaultSettings, type Settings } from "@/types/settings";
 import {
   CONFIRMATION_STATUS_LABELS,
   IDENTITY_WINDOW_LABELS,
+  INQUIRY_BATCH_STATUS_LABELS,
   MAINTENANCE_HINT,
   MAINTENANCE_TITLE,
   PERSONAL_DATA_CONSENT_VERSION,
@@ -31,6 +32,8 @@ import {
   type IdentityTaxInquiryRecord,
   type IdentityTaxInquirySettings,
   type IdentityWindowState,
+  type StudentInquiry,
+  type StudentInquiryBatch,
   type TaxSubject,
 } from "../../types/identity-tax-inquiry";
 
@@ -42,19 +45,11 @@ export default function IdentityTaxInquiryStudentPage() {
   const router = useRouter();
   const [systemSettings, setSystemSettings] = useState<Settings>(defaultSettings);
   const [settings, setSettings] = useState<IdentityTaxInquirySettings | null>(null);
-  const [record, setRecord] = useState<IdentityTaxInquiryRecord | null>(null);
+  const [inquiries, setInquiries] = useState<StudentInquiry[]>([]);
+  const [selectedBatchId, setSelectedBatchId] = useState("");
   const [student, setStudent] = useState<StudentPayload["student"] | null>(null);
-  const [windowState, setWindowState] = useState<IdentityWindowState>("unset");
   const [period, setPeriod] = useState("");
-  /** 本次查調標題（當期最新進行中的查調條目名稱） */
-  const [batchName, setBatchName] = useState("");
-  /** 班級填寫情形（與兼任導師相同：應確認／已確認人數） */
-  const [classStats, setClassStats] = useState({ total: 0, confirmed: 0 });
-  /** 本次查調起訖時間（當期最新進行中查調條目設定的開放／截止時間） */
-  const [inquiryOpenAt, setInquiryOpenAt] = useState<number | null>(null);
-  const [inquiryCloseAt, setInquiryCloseAt] = useState<number | null>(null);
   const [maintenance, setMaintenance] = useState(false);
-  const [inquiryTarget, setInquiryTarget] = useState(true);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState<"draft" | "confirm" | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
@@ -86,50 +81,85 @@ export default function IdentityTaxInquiryStudentPage() {
     };
   }, []);
 
-  const load = useCallback(async () => {
-    try {
-      const response = await fetch("/api/student/identity-tax-inquiry", { cache: "no-store" });
-      const data = await response.json();
-      if (!response.ok || !data.success) {
-        setToast({ kind: "error", text: data.message || "讀取資料失敗" });
-        return;
-      }
-      setMaintenance(Boolean(data.maintenance));
-      setSettings((data.settings as IdentityTaxInquirySettings) ?? null);
-      setWindowState((data.windowState as IdentityWindowState) ?? "unset");
-      setPeriod(typeof data.period === "string" ? data.period : "");
-      setBatchName(typeof data.batchName === "string" ? data.batchName : "");
-      setInquiryTarget(data.inquiryTarget !== false);
-      setStudent((data.student as StudentPayload["student"]) ?? null);
-      const stats = data.classStats as { total?: unknown; confirmed?: unknown } | undefined;
-      setClassStats({
-        total: typeof stats?.total === "number" ? stats.total : 0,
-        confirmed: typeof stats?.confirmed === "number" ? stats.confirmed : 0,
-      });
-      setInquiryOpenAt(typeof data.openAt === "number" && data.openAt > 0 ? data.openAt : null);
-      setInquiryCloseAt(typeof data.closeAt === "number" && data.closeAt > 0 ? data.closeAt : null);
-      const current = (data.record as IdentityTaxInquiryRecord | null) ?? null;
-      setRecord(current);
-      setSelections(current?.identitySelections ?? []);
-      setTaxSubject(current?.taxSubject ?? "both");
-      setFather({ idNumber: current?.father.idNumber ?? "" });
-      setMother({ idNumber: current?.mother.idNumber ?? "" });
-      setSelf({ idNumber: current?.self.idNumber ?? "" });
-      setGuardian({ idNumber: current?.guardian.idNumber ?? "" });
-      setNote(current?.note ?? "");
-    } catch {
-      setToast({ kind: "error", text: "讀取資料失敗" });
-    } finally {
-      setLoading(false);
-    }
+  const populateForm = useCallback((current: IdentityTaxInquiryRecord | null) => {
+    setSelections(current?.identitySelections ?? []);
+    setTaxSubject(current?.taxSubject ?? "both");
+    setFather({ idNumber: current?.father.idNumber ?? "" });
+    setMother({ idNumber: current?.mother.idNumber ?? "" });
+    setSelf({ idNumber: current?.self.idNumber ?? "" });
+    setGuardian({ idNumber: current?.guardian.idNumber ?? "" });
+    setNote(current?.note ?? "");
   }, []);
+
+  const load = useCallback(
+    async (preferBatchId?: string) => {
+      try {
+        const response = await fetch("/api/student/identity-tax-inquiry", { cache: "no-store" });
+        const data = await response.json();
+        if (!response.ok || !data.success) {
+          setToast({ kind: "error", text: data.message || "讀取資料失敗" });
+          return;
+        }
+        setMaintenance(Boolean(data.maintenance));
+        setSettings((data.settings as IdentityTaxInquirySettings) ?? null);
+        setPeriod(typeof data.period === "string" ? data.period : "");
+        setStudent((data.student as StudentPayload["student"]) ?? null);
+        const list = Array.isArray(data.inquiries) ? (data.inquiries as StudentInquiry[]) : [];
+        setInquiries(list);
+        const preferred =
+          list.find((item) => item.batch.id === preferBatchId) ??
+          list.find((item) => item.batch.status === "active" && item.windowState === "open") ??
+          list[0] ??
+          null;
+        setSelectedBatchId(preferred?.batch.id ?? "");
+        populateForm(preferred?.record ?? null);
+      } catch {
+        setToast({ kind: "error", text: "讀取資料失敗" });
+      } finally {
+        setLoading(false);
+      }
+    },
+    [populateForm]
+  );
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  const submit = async (action: "draft" | "confirm", consentGiven = false) => {
+  const selected = inquiries.find((item) => item.batch.id === selectedBatchId) ?? null;
+  const selectedRecord = selected?.record ?? null;
+  const windowState: IdentityWindowState = selected?.windowState ?? "unset";
+  const canEdit =
+    !maintenance &&
+    Boolean(selected) &&
+    selected?.batch.status === "active" &&
+    selected?.inquiryTarget === true &&
+    windowState === "open" &&
+    Boolean(settings);
+  const taxRequired = Boolean(
+    settings && selected?.inquiryTarget === true && needsTaxInquiry(selections, settings)
+  );
+  /** 班級填寫情形：此查調條目中同班查調對象的應確認／已確認人數與完成率 */
+  const classStats = selected?.classStats ?? { total: 0, confirmed: 0 };
+  /** 班級完成率＝已確認 ÷ 應確認 × 100%，小數點第 3 位四捨五入（與教職員頁相同） */
+  const completionRate =
+    classStats.total > 0
+      ? `${((classStats.confirmed / classStats.total) * 100).toFixed(2)}%`
+      : "0.00%";
+  const formatInquiryTime = (value: number | null) => (value ? formatDateTime(value) : "未設定");
+  const inquiryWindowText =
+    selected && (selected.batch.openAt !== null || selected.batch.closeAt !== null)
+      ? `${formatInquiryTime(selected.batch.openAt)} ～ ${formatInquiryTime(selected.batch.closeAt)}`
+      : "未設定";
+
+  const selectInquiry = (inquiry: StudentInquiry) => {
     if (saving) return;
+    setSelectedBatchId(inquiry.batch.id);
+    populateForm(inquiry.record);
+  };
+
+  const submit = async (action: "draft" | "confirm", consentGiven = false) => {
+    if (saving || !selected) return;
     if (action === "confirm") {
       if (selections.length === 0) {
         setToast({ kind: "error", text: "請至少選擇一個註冊身分別" });
@@ -169,7 +199,7 @@ export default function IdentityTaxInquiryStudentPage() {
           return;
         }
       }
-      if (settings && inquiryTarget && needsTaxInquiry(selections, settings)) {
+      if (settings && taxRequired) {
         const complete = (info: { idNumber: string }) => isValidIdNumber(info.idNumber);
         if (taxSubject === "both" && !(complete(father) && complete(mother))) {
           setToast({ kind: "error", text: "請填寫父、母雙方的身分證字號" });
@@ -219,6 +249,7 @@ export default function IdentityTaxInquiryStudentPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: action === "confirm" ? "confirm" : "save",
+          batchId: selected.batch.id,
           identitySelections: selections,
           taxSubject,
           father,
@@ -235,12 +266,11 @@ export default function IdentityTaxInquiryStudentPage() {
         setToast({ kind: "error", text: data.message || "儲存失敗" });
         return;
       }
-      setRecord((data.record as IdentityTaxInquiryRecord) ?? record);
+      await load(selected.batch.id);
       setToast({
         kind: "success",
         text: data.message || (action === "confirm" ? "已送出確認" : "已儲存草稿"),
       });
-      await load();
     } catch {
       setToast({ kind: "error", text: "儲存失敗" });
     } finally {
@@ -248,18 +278,6 @@ export default function IdentityTaxInquiryStudentPage() {
     }
   };
 
-  const canEdit = !maintenance && windowState === "open" && Boolean(settings);
-  const taxRequired = settings ? inquiryTarget && needsTaxInquiry(selections, settings) : false;
-  /** 班級完成率＝已確認 ÷ 應確認 × 100%，小數點第 3 位四捨五入（與教職員頁相同） */
-  const completionRate =
-    classStats.total > 0
-      ? `${((classStats.confirmed / classStats.total) * 100).toFixed(2)}%`
-      : "0.00%";
-  const formatInquiryTime = (value: number | null) => (value ? formatDateTime(value) : "未設定");
-  const inquiryWindowText =
-    inquiryOpenAt || inquiryCloseAt
-      ? `${formatInquiryTime(inquiryOpenAt)} ～ ${formatInquiryTime(inquiryCloseAt)}`
-      : "未設定";
   const activeUniqueOption = settings
     ? enabledIdentityOptions(settings).find(
         (option) =>
@@ -381,6 +399,35 @@ export default function IdentityTaxInquiryStudentPage() {
     return renderShell(<p className="text-danger text-sm">無法載入設定，請重新整理。</p>);
   }
 
+  if (inquiries.length === 0 || !selected) {
+    return renderShell(
+      <section className="border-themed bg-card rounded-lg p-4">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <p className="text-t1 font-medium">
+              {student?.name || "—"}
+              <span className="text-t3 ml-2 text-sm font-normal">{student?.className || ""}</span>
+            </p>
+            <p className="text-t3 mt-1 text-sm">{period} 學期</p>
+          </div>
+        </div>
+        <p className="text-t2 mt-4 text-sm">目前沒有開放的查調項目。</p>
+      </section>
+    );
+  }
+
+  const batch: StudentInquiryBatch = selected.batch;
+  const noEditReason =
+    batch.status === "archived"
+      ? "此查調已封存，僅供檢視。"
+      : selected.inquiryTarget !== true
+        ? "你不在此次查調對象內，僅供檢視既有紀錄。"
+        : windowState === "upcoming"
+          ? "尚未開放，開放後即可填寫。"
+          : windowState === "unset"
+            ? "學校尚未設定確認期間，目前僅供檢視。"
+            : "確認期間已結束，如需修改請洽教務處。";
+
   return renderShell(
     <>
       <section className="border-themed bg-card rounded-lg p-4">
@@ -390,12 +437,15 @@ export default function IdentityTaxInquiryStudentPage() {
               {student?.name || "—"}
               <span className="text-t2 ml-2 font-normal">{student?.className || ""}</span>
             </p>
-            <p className="text-t3 mt-1 text-xl">{batchName || `${period} 學期`}</p>
+            <p className="text-t3 mt-1 text-xl">
+              {batch.name}
+              {batch.status === "archived" ? `（${INQUIRY_BATCH_STATUS_LABELS[batch.status]}）` : ""}
+            </p>
           </div>
           <div className="text-right text-sm">
             <span
               className={
-                windowState === "open"
+                windowState === "open" && batch.status === "active"
                   ? "text-success"
                   : windowState === "upcoming"
                     ? "text-warning"
@@ -404,18 +454,45 @@ export default function IdentityTaxInquiryStudentPage() {
             >
               {IDENTITY_WINDOW_LABELS[windowState]}
             </span>
-            {record && (
+            {selectedRecord && (
               <span
                 className={`mt-1 block text-xs ${
-                  record.status === "confirmed" ? "text-success" : "text-t3"
+                  selectedRecord.status === "confirmed" ? "text-success" : "text-t3"
                 }`}
               >
-                {CONFIRMATION_STATUS_LABELS[record.status]}
-                {record.confirmedAt ? `（${formatDateTime(record.confirmedAt)}）` : ""}
+                {CONFIRMATION_STATUS_LABELS[selectedRecord.status]}
+                {selectedRecord.confirmedAt ? `（${formatDateTime(selectedRecord.confirmedAt)}）` : ""}
               </span>
             )}
           </div>
         </div>
+
+        {inquiries.length > 1 && (
+          <div
+            className="mt-3 flex flex-wrap gap-2"
+            role="tablist"
+            aria-label="查調項目"
+          >
+            {inquiries.map((item) => {
+              const active = item.batch.id === selectedBatchId;
+              return (
+                <button
+                  key={item.batch.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => selectInquiry(item)}
+                  className={`rounded px-3 py-1.5 text-sm ${
+                    active ? "btn-primary" : "btn-theme"
+                  }`}
+                >
+                  {item.batch.name}
+                  {item.batch.status === "archived" ? "（已封存）" : ""}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         <div className="border-themed bg-surface mt-3 rounded-md border p-3">
           <p className="text-t2 text-xs font-medium">班級填寫情形</p>
@@ -440,10 +517,10 @@ export default function IdentityTaxInquiryStudentPage() {
 
         <p className="text-t3 mt-3 text-sm">查調起訖時間：{inquiryWindowText}</p>
 
-        {stripHtmlToText(settings.instructions).trim() && (
+        {stripHtmlToText(batch.instructions).trim() && (
           <div className="border-themed bg-surface mt-3 rounded-md border p-3">
             <p className="text-t1 text-xs font-medium">實施說明</p>
-            <RichTextContent html={settings.instructions} className="text-t2 mt-1 text-sm" />
+            <RichTextContent html={batch.instructions} className="text-t2 mt-1 text-sm" />
           </div>
         )}
       </section>
@@ -643,7 +720,6 @@ export default function IdentityTaxInquiryStudentPage() {
           <p className="text-t3 mb-3 text-xs">
             你勾選的身分別需要財稅查調，請依下方查調對象填寫中華民國國民身分證字號（含檢核碼），不需填寫姓名。
           </p>
-          {taxRequired && (
           <fieldset className="mb-3">
             <legend className="text-t2 mb-1 text-xs">查調對象</legend>
             <div className="flex flex-wrap gap-3 text-sm">
@@ -661,7 +737,6 @@ export default function IdentityTaxInquiryStudentPage() {
               ))}
             </div>
           </fieldset>
-        )}
         <div className="grid gap-4 sm:grid-cols-2">
           {(taxSubject === "self"
             ? ([["本人", self, setSelf]] as const)
@@ -728,11 +803,7 @@ export default function IdentityTaxInquiryStudentPage() {
             </button>
           </>
         ) : (
-          <p className="text-t3 text-sm">
-            {windowState === "upcoming"
-              ? "尚未開放，開放後即可填寫。"
-              : "確認期間已結束，如需修改請洽教務處。"}
-          </p>
+          <p className="text-t3 text-sm">{noEditReason}</p>
         )}
       </div>
       {showConsent && (

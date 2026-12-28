@@ -6,7 +6,9 @@ import { requireRole, toAuthResponse, type VerifiedSession } from "@/lib/dal";
 import { requireFeatureModuleEnabled } from "@/lib/module-gate";
 import { getCurrentPeriod } from "@/lib/settings-server";
 import {
-  buildInquiryRows,
+  buildProgressRows,
+  ensureLegacyBatch,
+  getInquiryBatch,
   getRecord,
   getSettings,
   listInquiryBatches,
@@ -15,10 +17,14 @@ import {
 } from "../../../lib/identity-tax-inquiry";
 import {
   MAINTENANCE_TITLE,
+  isLegacyBatchId,
   matchesInquiryTarget,
   parseRecordInput,
   periodLabelOf,
   windowStateOf,
+  type IdentityTaxInquiryBatch,
+  type StudentInquiry,
+  type StudentInquiryBatch,
 } from "../../../types/identity-tax-inquiry";
 
 const noStore = { "Cache-Control": "no-store" };
@@ -53,7 +59,18 @@ function errorMessage(error: unknown, fallback: string): string {
   return fallback;
 }
 
-/** GET：設定＋本學期我的確認紀錄＋確認期間狀態 */
+function studentBatchOf(batch: IdentityTaxInquiryBatch): StudentInquiryBatch {
+  return {
+    id: batch.id,
+    name: batch.name,
+    status: batch.status,
+    openAt: batch.openAt,
+    closeAt: batch.closeAt,
+    instructions: batch.instructions,
+  };
+}
+
+/** GET：設定＋本學期與我有關的查調條目（各自紀錄與開放狀態） */
 export async function GET(request: NextRequest) {
   try {
     const limited = enforceRateLimit(
@@ -81,8 +98,6 @@ export async function GET(request: NextRequest) {
     const settings = await getSettings();
     const periodInfo = await getCurrentPeriod();
     const period = periodLabelOf(periodInfo);
-    const windowState = windowStateOf(settings);
-    const inquiryTarget = matchesInquiryTarget(settings.inquiryTargets, student);
 
     if (!settings.enabled) {
       return NextResponse.json(
@@ -90,44 +105,66 @@ export async function GET(request: NextRequest) {
           success: true,
           maintenance: true,
           settings,
-          record: null,
+          inquiries: [],
           period,
-          windowState,
-          inquiryTarget,
           student: { name: student.name, className: student.className },
-          classStats: { total: 0, confirmed: 0 },
-          batchName: "",
-          openAt: settings.openAt,
-          closeAt: settings.closeAt,
         },
         { headers: noStore }
       );
     }
 
-    // 學生自己的紀錄＋班級填寫情形（與兼任導師相同的應確認／已確認統計）＋本次查調起訖時間
-    const [record, classRows, batches] = await Promise.all([
-      getRecord(period, student.uid),
-      student.classCode
-        ? buildInquiryRows({ period: periodInfo, classCode: student.classCode })
-        : Promise.resolve([]),
-      listInquiryBatches(),
-    ]);
-    const classStat = statsOf(classRows);
-    // 本次查調起訖時間取當期最新進行中的查調條目；沒有條目時退回舊版 settings 欄位
-    const activeBatch = batches.find((item) => item.status === "active" && item.period === period);
+    await ensureLegacyBatch(period, settings);
+    const batches = await listInquiryBatches(period);
+    const candidates = await Promise.all(
+      batches.map(async (batch) => ({
+        batch,
+        record: await getRecord(period, student.uid, batch.id),
+      }))
+    );
+    const visible = candidates
+      .filter(
+        ({ batch, record }) =>
+          matchesInquiryTarget(batch.inquiryTargets, student) ||
+          (isLegacyBatchId(batch.id) && record !== null)
+      )
+      .filter(({ batch, record }) => batch.status === "active" || record !== null)
+      .sort((a, b) =>
+        a.batch.status === b.batch.status
+          ? b.batch.createdAt - a.batch.createdAt
+          : a.batch.status === "active"
+            ? -1
+            : 1
+      );
+    const inquiries: StudentInquiry[] = await Promise.all(
+      visible.map(async ({ batch, record }) => {
+        let classStats = { total: 0, confirmed: 0 };
+        if (student.classCode) {
+          const stats = statsOf(
+            await buildProgressRows({
+              period: periodInfo,
+              batch,
+              scope: `class:${student.classCode}`,
+            })
+          );
+          classStats = { total: stats.total, confirmed: stats.confirmed };
+        }
+        return {
+          batch: studentBatchOf(batch),
+          record,
+          windowState: windowStateOf(batch),
+          inquiryTarget: matchesInquiryTarget(batch.inquiryTargets, student),
+          classStats,
+        };
+      })
+    );
+
     return NextResponse.json(
       {
         success: true,
         settings,
-        record,
+        inquiries,
         period,
-        windowState,
-        inquiryTarget,
         student: { name: student.name, className: student.className },
-        classStats: { total: classStat.total, confirmed: classStat.confirmed },
-        batchName: activeBatch?.name ?? "",
-        openAt: activeBatch ? activeBatch.openAt : settings.openAt,
-        closeAt: activeBatch ? activeBatch.closeAt : settings.closeAt,
       },
       { headers: noStore }
     );
@@ -140,7 +177,7 @@ export async function GET(request: NextRequest) {
   }
 }
 
-/** POST：儲存草稿；送出確認時須附本次個人資料授權與告知版本。 */
+/** POST：儲存指定查調條目的草稿；送出確認時須附本次個人資料授權與告知版本。 */
 export async function POST(request: NextRequest) {
   try {
     const limited = enforceRateLimit(
@@ -176,11 +213,38 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const period = periodLabelOf(await getCurrentPeriod());
     const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+    const batchId = typeof body?.batchId === "string" ? body.batchId.trim() : "";
+    if (!batchId || batchId.length > 128 || batchId.includes("/")) {
+      return NextResponse.json(
+        { success: false, message: "缺少或無效的查調條目編號" },
+        { status: 400, headers: noStore }
+      );
+    }
+    const batch = await getInquiryBatch(batchId);
+    if (!batch || batch.period !== period) {
+      return NextResponse.json(
+        { success: false, message: "查無此查調條目" },
+        { status: 404, headers: noStore }
+      );
+    }
+    if (batch.status !== "active") {
+      return NextResponse.json(
+        { success: false, message: "此查調已封存，無法修改" },
+        { status: 409, headers: noStore }
+      );
+    }
+    if (!matchesInquiryTarget(batch.inquiryTargets, student)) {
+      return NextResponse.json(
+        { success: false, message: "你不在此次查調對象內" },
+        { status: 403, headers: noStore }
+      );
+    }
+
     const confirm = body?.action === "confirm";
-    const inquiryTarget = matchesInquiryTarget(settings.inquiryTargets, student);
     const parsed = parseRecordInput(body, settings, confirm ? "confirm" : "draft", {
-      taxTarget: inquiryTarget,
+      taxTarget: true,
     });
     if (!parsed.ok) {
       return NextResponse.json(
@@ -190,12 +254,13 @@ export async function POST(request: NextRequest) {
     }
 
     const result = await saveStudentRecord({
-      period: periodLabelOf(await getCurrentPeriod()),
+      period: batch.period,
+      batch,
       student,
       value: parsed.value,
       confirm,
       settings,
-      taxTarget: inquiryTarget,
+      taxTarget: true,
     });
     if (!result.ok) {
       return NextResponse.json(
@@ -211,7 +276,7 @@ export async function POST(request: NextRequest) {
         ? "identity_tax_inquiry_record_confirmed"
         : "identity_tax_inquiry_record_saved",
       ip: getClientIp(request),
-      details: `${confirm ? "送出" : "儲存"}註冊身分確認${confirm ? "：" : "草稿："}${
+      details: `${confirm ? "送出" : "儲存"}註冊身分確認（${batch.name}）${confirm ? "：" : "草稿："}${
         result.record.identities.join("、") || "（未選身分別）"
       }`,
     });

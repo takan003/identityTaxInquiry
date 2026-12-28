@@ -13,6 +13,7 @@ import {
   countProgressRows,
   createInquiryBatch,
   deleteInquiryBatch,
+  ensureLegacyBatch,
   getInquiryBatch,
   getSettings,
   listInquiryBatches,
@@ -64,6 +65,7 @@ export async function handleManagementGet(
     const settings = await getSettings();
     const periodInfo = await getCurrentPeriod();
     const period = periodLabelOf(periodInfo);
+    await ensureLegacyBatch(period, settings);
     const classCode = request.nextUrl.searchParams.get("classCode")?.trim() || undefined;
     const format = request.nextUrl.searchParams.get("format");
     const mode = request.nextUrl.searchParams.get("mode");
@@ -137,13 +139,17 @@ export async function handleManagementGet(
         );
       }
       if (mode === "progress-count") {
-        const count = await countProgressRows(periodInfo, progressScope);
+        const count = await countProgressRows(periodInfo, batch, progressScope);
         return NextResponse.json(
           { success: true, batch, count, period, scope: progressScope, permissions },
           { headers: noStore }
         );
       }
-      const rows = await buildProgressRows({ period: periodInfo, scope: progressScope });
+      const rows = await buildProgressRows({
+        period: periodInfo,
+        batch,
+        scope: progressScope,
+      });
       return NextResponse.json(
         {
           success: true,
@@ -180,7 +186,11 @@ export async function handleManagementGet(
             { status: 404, headers: noStore }
           );
         }
-        const rows = await buildProgressRows({ period: periodInfo, scope: progressScope });
+        const rows = await buildProgressRows({
+          period: periodInfo,
+          batch,
+          scope: progressScope,
+        });
         const csv = buildInquiryCsv(rows, true);
         const filename = `註冊身分與財稅查調_${period}_${batch.name}_${progressScope.replace(":", "_")}.csv`;
         return new NextResponse(`\uFEFF${csv}`, {
@@ -285,10 +295,18 @@ export async function handleManagementPost(
           { status: 400, headers: noStore }
         );
       }
+      const batchId = typeof body.batchId === "string" ? body.batchId.trim() : "";
+      if (batchId && (batchId.length > 128 || batchId.includes("/"))) {
+        return NextResponse.json(
+          { success: false, message: "無效的查調條目編號" },
+          { status: 400, headers: noStore }
+        );
+      }
       const periodInfo = await getCurrentPeriod();
       const result = await clearStudentRecord({
         period: periodLabelOf(periodInfo),
         studentUid,
+        batchId: batchId || undefined,
       });
       if (!result.ok) {
         return NextResponse.json(

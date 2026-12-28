@@ -501,6 +501,21 @@ test("inquiry batch names normalize and default names increment", () => {
 
 function batchFixture() {
   const docs = new Map();
+  const queryOf = (filters = []) => ({
+    where: (field, op, value) => queryOf([...filters, { field, op, value }]),
+    limit: () => queryOf(filters),
+    get: async () => ({
+      docs: [...docs.entries()]
+        .filter(([, value]) =>
+          filters.every(({ field, op, value: expected }) => {
+            const actual = value?.[field];
+            if (op === "in") return Array.isArray(expected) && expected.includes(actual);
+            return actual === expected;
+          })
+        )
+        .map(([id, value]) => ({ id, data: () => value })),
+    }),
+  });
   const collection = {
     doc: (id) => ({
       get: async () => ({ id, exists: docs.has(id), data: () => docs.get(id) }),
@@ -514,6 +529,7 @@ function batchFixture() {
     get: async () => ({
       docs: [...docs.entries()].map(([id, value]) => ({ id, data: () => value })),
     }),
+    where: (field, op, value) => queryOf([{ field, op, value }]),
   };
   const dbStub = { collection: () => collection };
   const lib = loadTs(path.join("lib", "identity-tax-inquiry.ts"), {
@@ -521,7 +537,7 @@ function batchFixture() {
     "@/lib/firebase-admin": { getAdminDb: () => dbStub },
     "@/lib/module-db": { scopedDb: () => dbStub },
     "@/lib/module-host-data": { getSchoolClassesSetting: async () => ({ grades: [] }) },
-    "@/lib/settings-server": {},
+    "@/lib/settings-server": { getCacheTtlSeconds: async () => 0 },
     "@/lib/roster": {},
     "@/lib/read-cache": { cachedRead: async (_key, _ttl, loader) => loader(), invalidateReadCache: () => {} },
     "@/types/roster": {},
@@ -682,7 +698,7 @@ function storageFixture() {
     "@/lib/firebase-admin": { getAdminDb: () => dbStub },
     "@/lib/module-db": { scopedDb: () => dbStub },
     "@/lib/module-host-data": { getSchoolClassesSetting: async () => ({ grades: [] }) },
-    "@/lib/settings-server": {},
+    "@/lib/settings-server": { getCacheTtlSeconds: async () => 0 },
     "@/lib/roster": {},
     "@/lib/read-cache": { invalidateReadCache: () => {} },
     "@/types/roster": {},
@@ -804,6 +820,431 @@ test("CSV has no tax-name columns and includes all four subject ID numbers", asy
       );
     }
   }
+});
+
+function fullFixture(seed = {}) {
+  const stores = new Map();
+  const store = (name) => {
+    if (!stores.has(name)) stores.set(name, new Map());
+    return stores.get(name);
+  };
+  const matches = (data, filters) =>
+    filters.every(({ field, op, value }) => {
+      const actual = data?.[field];
+      if (op === "in") return Array.isArray(value) && value.includes(actual);
+      return actual === value;
+    });
+  const filtered = (name, filters) =>
+    [...store(name).entries()].filter(([, data]) => matches(data, filters));
+  const makeQuery = (name, filters = [], max = null) => ({
+    where: (field, op, value) => makeQuery(name, [...filters, { field, op, value }], max),
+    limit: (count) => makeQuery(name, filters, count),
+    get: async () => {
+      let rows = filtered(name, filters);
+      if (max !== null) rows = rows.slice(0, max);
+      return { docs: rows.map(([id, data]) => ({ id, data: () => data })) };
+    },
+    count: () => ({
+      get: async () => ({ data: () => ({ count: filtered(name, filters).length }) }),
+    }),
+  });
+  const dbStub = {
+    collection: (name) => ({
+      doc: (id) => ({
+        get: async () => ({ id, exists: store(name).has(id), data: () => store(name).get(id) }),
+        set: async (value, options) => {
+          const previous = options?.merge ? store(name).get(id) ?? {} : {};
+          store(name).set(id, JSON.parse(JSON.stringify({ ...previous, ...value })));
+        },
+        delete: async () => {
+          store(name).delete(id);
+        },
+      }),
+      get: async () => ({
+        docs: [...store(name).entries()].map(([id, data]) => ({ id, data: () => data })),
+      }),
+      where: (field, op, value) => makeQuery(name, [{ field, op, value }]),
+    }),
+  };
+  const lib = loadTs(path.join("lib", "identity-tax-inquiry.ts"), {
+    "server-only": {},
+    "@/lib/firebase-admin": { getAdminDb: () => dbStub },
+    "@/lib/module-db": { scopedDb: () => dbStub },
+    "@/lib/module-host-data": { getSchoolClassesSetting: async () => ({ grades: [] }) },
+    "@/lib/settings-server": { getCacheTtlSeconds: async () => 0 },
+    "@/lib/roster": {
+      isActiveEntry: (entry) => !entry?.status || entry.status === "active",
+      managedModulesOf: () => [],
+    },
+    "@/lib/read-cache": {
+      cachedRead: async (_key, _ttl, loader) => loader(),
+      invalidateReadCache: () => {},
+    },
+    "@/types/roster": { rosterCollection: () => "rosterStudents" },
+    "../types/identity-tax-inquiry": types,
+  });
+  store("identityTaxInquirySettings").set("default", {
+    ...DEFAULT_IDENTITY_TAX_INQUIRY_SETTINGS,
+    enabled: true,
+    identityOptions: DEFAULT_IDENTITY_TAX_INQUIRY_SETTINGS.identityOptions.map((option) => ({
+      ...option,
+      fields: option.fields.map((field) => ({ ...field, options: [...field.options] })),
+    })),
+  });
+  for (const [name, entries] of Object.entries(seed)) {
+    for (const [id, data] of Object.entries(entries)) store(name).set(id, data);
+  }
+  return { lib, stores, store };
+}
+
+const period = { academicYear: 115, semester: 1 };
+const periodLabel = "115-1";
+const studentOf = (uid, overrides = {}) => ({
+  uid,
+  name: `學生${uid}`,
+  grade: "1",
+  classCode: "101",
+  className: "101",
+  ...overrides,
+});
+const confirmedValue = (identitySelections, overrides = {}) => {
+  const parsed = parseRecordInput(
+    input({ identitySelections, father: {}, mother: {}, ...overrides }),
+    settings,
+    "confirm"
+  );
+  assert.equal(parsed.ok, true, parsed.message);
+  return parsed.value;
+};
+
+test("batch record doc ids isolate batches and keep legacy mapping", () => {
+  const { lib } = fullFixture();
+  assert.equal(lib.recordDocId("115-1", "u1"), "115-1_u1");
+  assert.equal(lib.recordDocId("115-1", "u1", "batch-abc"), "115-1_batch-abc_u1");
+  assert.equal(
+    lib.recordDocId("115-1", "u1", types.legacyBatchIdOf("115-1")),
+    "115-1_u1"
+  );
+});
+
+test("student records are stored per batch with independent windows and payloads", async () => {
+  const { lib, stores } = fullFixture();
+  const one = await lib.createInquiryBatch({
+    name: "第一次",
+    period: periodLabel,
+    openAt: now - 1000,
+    closeAt: now + 1000,
+    actorUid: "a1",
+    actorName: "承辦",
+    now,
+  });
+  const two = await lib.createInquiryBatch({
+    name: "第二次",
+    period: periodLabel,
+    openAt: now - 1000,
+    closeAt: now + 1000,
+    actorUid: "a1",
+    actorName: "承辦",
+    now: now + 1,
+  });
+  assert.equal(one.ok && two.ok, true);
+  const student = studentOf("u1");
+  const first = await lib.saveStudentRecord({
+    period: periodLabel,
+    batch: one.batch,
+    student,
+    value: confirmedValue([{ optionId: "indigenous", values: {} }]),
+    confirm: true,
+    settings,
+    now,
+  });
+  const second = await lib.saveStudentRecord({
+    period: periodLabel,
+    batch: two.batch,
+    student,
+    value: confirmedValue([{ optionId: "indigenous", values: {} }], { note: "第二次備註" }),
+    confirm: true,
+    settings,
+    now,
+  });
+  assert.equal(first.ok && second.ok, true);
+  assert.equal(first.record.id, `115-1_${one.batch.id}_u1`);
+  assert.equal(second.record.id, `115-1_${two.batch.id}_u1`);
+  assert.equal(first.record.batchId, one.batch.id);
+  assert.equal(second.record.batchId, two.batch.id);
+  assert.equal(stores.get("identityTaxInquiryRecords").size, 2);
+  assert.equal((await lib.getRecord(periodLabel, "u1", one.batch.id)).note, "");
+  assert.equal((await lib.getRecord(periodLabel, "u1", two.batch.id)).note, "第二次備註");
+  assert.equal(await lib.getRecord(periodLabel, "u1"), null);
+
+  const upcoming = await lib.createInquiryBatch({
+    name: "未開放",
+    period: periodLabel,
+    openAt: now + 100000,
+    closeAt: null,
+    actorUid: "a1",
+    actorName: "承辦",
+    now,
+  });
+  const blocked = await lib.saveStudentRecord({
+    period: periodLabel,
+    batch: upcoming.batch,
+    student,
+    value: confirmedValue([{ optionId: "indigenous", values: {} }]),
+    confirm: true,
+    settings,
+    now,
+  });
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.status, 409);
+
+  await lib.archiveInquiryBatch({ id: two.batch.id, actorUid: "a1", actorName: "承辦", now: now + 2 });
+  const archived = await lib.getInquiryBatch(two.batch.id);
+  const archivedSave = await lib.saveStudentRecord({
+    period: periodLabel,
+    batch: archived,
+    student,
+    value: confirmedValue([{ optionId: "indigenous", values: {} }]),
+    confirm: true,
+    settings,
+    now,
+  });
+  assert.equal(archivedSave.ok, false);
+  assert.equal(archivedSave.status, 409);
+
+  const legacyId = types.legacyBatchIdOf(periodLabel);
+  const legacySave = await lib.saveStudentRecord({
+    period: periodLabel,
+    batch: { ...one.batch, id: legacyId },
+    student,
+    value: confirmedValue([{ optionId: "indigenous", values: {} }], { note: "舊版" }),
+    confirm: true,
+    settings,
+    now,
+  });
+  assert.equal(legacySave.ok, true);
+  assert.equal(legacySave.record.id, "115-1_u1");
+  assert.equal(legacySave.record.batchId, "");
+  assert.equal((await lib.getRecord(periodLabel, "u1")).note, "舊版");
+});
+
+test("legacy settings or records materialize a fixed legacy batch once", async () => {
+  const empty = fullFixture();
+  assert.equal(await empty.lib.ensureLegacyBatch(periodLabel), null);
+  assert.equal((await empty.lib.listInquiryBatches()).length, 0);
+
+  const settingsOnly = fullFixture();
+  settingsOnly.store("identityTaxInquirySettings").set("default", {
+    ...DEFAULT_IDENTITY_TAX_INQUIRY_SETTINGS,
+    enabled: true,
+    openAt: now - 1000,
+    closeAt: now + 5000,
+    instructions: "舊版說明",
+    inquiryTargets: { allSchool: false, grades: ["1"], classes: [], students: [], studentLabels: {} },
+  });
+  const created = await settingsOnly.lib.ensureLegacyBatch(periodLabel);
+  assert.equal(created.id, types.legacyBatchIdOf(periodLabel));
+  assert.equal(created.name, `舊版查調（${periodLabel}）`);
+  assert.equal(created.openAt, now - 1000);
+  assert.equal(created.closeAt, now + 5000);
+  assert.equal(created.instructions, "舊版說明");
+  assert.equal(created.inquiryTargets.allSchool, false);
+  assert.deepEqual(created.inquiryTargets.grades, ["1"]);
+  assert.equal(created.status, "active");
+  const again = await settingsOnly.lib.ensureLegacyBatch(periodLabel);
+  assert.equal(again.id, created.id);
+  assert.equal(settingsOnly.store("identityTaxInquiryBatches").size, 1);
+
+  const recordsOnly = fullFixture({
+    identityTaxInquiryRecords: {
+      "115-1_old": {
+        period: periodLabel,
+        studentUid: "old",
+        status: "confirmed",
+      },
+    },
+  });
+  const fromRecord = await recordsOnly.lib.ensureLegacyBatch(periodLabel);
+  assert.equal(fromRecord.id, types.legacyBatchIdOf(periodLabel));
+});
+
+test("progress for a batch only includes its own targets and records", async () => {
+  const { lib, store } = fullFixture();
+  const roster = store("rosterStudents");
+  roster.set("s1", {
+    uid: "s1", name: "甲", studentId: "1", seatNo: "1", grade: "1",
+    classCode: "101", className: "101", academicYear: 115, semester: 1, status: "active",
+  });
+  roster.set("s2", {
+    uid: "s2", name: "乙", studentId: "2", seatNo: "2", grade: "1",
+    classCode: "102", className: "102", academicYear: 115, semester: 1, status: "active",
+  });
+  roster.set("s3", {
+    uid: "s3", name: "丙", studentId: "3", seatNo: "3", grade: "2",
+    classCode: "201", className: "201", academicYear: 115, semester: 1, status: "active",
+  });
+
+  const batchA = await lib.createInquiryBatch({
+    name: "一年級查調",
+    period: periodLabel,
+    inquiryTargets: { allSchool: false, grades: ["1"], classes: [], students: [], studentLabels: {} },
+    openAt: now - 1000,
+    closeAt: null,
+    actorUid: "a1",
+    actorName: "承辦",
+    now,
+  });
+  const batchB = await lib.createInquiryBatch({
+    name: "102班查調",
+    period: periodLabel,
+    inquiryTargets: { allSchool: false, grades: [], classes: ["102"], students: [], studentLabels: {} },
+    openAt: now - 1000,
+    closeAt: null,
+    actorUid: "a1",
+    actorName: "承辦",
+    now: now + 1,
+  });
+  const batchAll = await lib.createInquiryBatch({
+    name: "全校查調",
+    period: periodLabel,
+    openAt: now - 1000,
+    closeAt: null,
+    actorUid: "a1",
+    actorName: "承辦",
+    now: now + 2,
+  });
+  assert.equal(batchA.ok && batchB.ok && batchAll.ok, true);
+
+  const saveA = await lib.saveStudentRecord({
+    period: periodLabel,
+    batch: batchA.batch,
+    student: studentOf("s1"),
+    value: confirmedValue([{ optionId: "indigenous", values: {} }]),
+    confirm: true,
+    settings,
+    now,
+  });
+  const saveB = await lib.saveStudentRecord({
+    period: periodLabel,
+    batch: batchB.batch,
+    student: studentOf("s2", { classCode: "102", className: "102" }),
+    value: confirmedValue([{ optionId: "low-income", values: {} }], {
+      father: { ...person },
+      mother: { ...motherPerson },
+    }),
+    confirm: true,
+    settings,
+    now,
+  });
+  assert.equal(saveA.ok && saveB.ok, true);
+
+  assert.equal(await lib.countProgressRows(period, batchA.batch, "all"), 2);
+  assert.equal(await lib.countProgressRows(period, batchA.batch, "grade:2"), 0);
+  assert.equal(await lib.countProgressRows(period, batchA.batch, "class:101"), 1);
+  assert.equal(await lib.countProgressRows(period, batchB.batch, "all"), 1);
+  assert.equal(await lib.countProgressRows(period, batchAll.batch, "all"), 3);
+
+  const rowsA = await lib.buildProgressRows({ period, batch: batchA.batch, scope: "all" });
+  assert.deepEqual(rowsA.map((row) => row.studentUid), ["s1", "s2"]);
+  const rowS1 = rowsA.find((row) => row.studentUid === "s1");
+  const rowS2 = rowsA.find((row) => row.studentUid === "s2");
+  assert.equal(rowS1.status, "confirmed");
+  assert.deepEqual(rowS1.identities, ["原住民"]);
+  assert.equal(rowS2.status, "missing");
+  assert.equal(rowsA.some((row) => row.studentUid === "s3"), false);
+
+  const rowsB = await lib.buildProgressRows({ period, batch: batchB.batch, scope: "all" });
+  assert.deepEqual(rowsB.map((row) => row.studentUid), ["s2"]);
+  assert.equal(rowsB[0].status, "confirmed");
+  assert.equal(rowsB[0].taxInquiry.status, "pending");
+  assert.deepEqual(rowsB[0].identities, ["低收入戶子女"]);
+
+  const rowsAll = await lib.buildProgressRows({ period, batch: batchAll.batch, scope: "all" });
+  assert.deepEqual(rowsAll.map((row) => row.studentUid), ["s1", "s2", "s3"]);
+  assert.equal(rowsAll.every((row) => row.status === "missing"), true);
+});
+
+test("deleting a batch removes only that batch's student records", async () => {
+  const { lib, store } = fullFixture();
+  const first = await lib.createInquiryBatch({
+    name: "甲", period: periodLabel, openAt: now - 1000, closeAt: null,
+    actorUid: "a1", actorName: "承辦", now,
+  });
+  const second = await lib.createInquiryBatch({
+    name: "乙", period: periodLabel, openAt: now - 1000, closeAt: null,
+    actorUid: "a1", actorName: "承辦", now: now + 1,
+  });
+  for (const batch of [first.batch, second.batch]) {
+    const saved = await lib.saveStudentRecord({
+      period: periodLabel,
+      batch,
+      student: studentOf("u1"),
+      value: confirmedValue([{ optionId: "indigenous", values: {} }]),
+      confirm: true,
+      settings,
+      now,
+    });
+    assert.equal(saved.ok, true);
+  }
+  const records = store("identityTaxInquiryRecords");
+  assert.equal(records.size, 2);
+  const deleted = await lib.deleteInquiryBatch(first.batch.id);
+  assert.equal(deleted.ok, true);
+  assert.equal(records.size, 1);
+  assert.equal(records.has(`115-1_${first.batch.id}_u1`), false);
+  assert.equal(records.has(`115-1_${second.batch.id}_u1`), true);
+  assert.equal(await lib.getRecord(periodLabel, "u1", first.batch.id), null);
+  assert.notEqual(await lib.getRecord(periodLabel, "u1", second.batch.id), null);
+});
+
+test("clearing and tax updates only affect the chosen batch record", async () => {
+  const { lib } = fullFixture();
+  const first = await lib.createInquiryBatch({
+    name: "甲", period: periodLabel, openAt: now - 1000, closeAt: null,
+    actorUid: "a1", actorName: "承辦", now,
+  });
+  const second = await lib.createInquiryBatch({
+    name: "乙", period: periodLabel, openAt: now - 1000, closeAt: null,
+    actorUid: "a1", actorName: "承辦", now: now + 1,
+  });
+  const taxValue = confirmedValue([{ optionId: "low-income", values: {} }], {
+    father: { ...person },
+    mother: { ...motherPerson },
+  });
+  for (const batch of [first.batch, second.batch]) {
+    const saved = await lib.saveStudentRecord({
+      period: periodLabel,
+      batch,
+      student: studentOf("u1"),
+      value: taxValue,
+      confirm: true,
+      settings,
+      now,
+    });
+    assert.equal(saved.ok, true);
+  }
+  const updated = await lib.updateTaxInquiry({
+    period: periodLabel,
+    batchId: first.batch.id,
+    studentUid: "u1",
+    status: "done",
+    note: "已查調",
+    staffUid: "t1",
+    staffName: "老師",
+    now: now + 10,
+  });
+  assert.equal(updated.ok, true);
+  assert.equal((await lib.getRecord(periodLabel, "u1", first.batch.id)).taxInquiry.status, "done");
+  assert.equal((await lib.getRecord(periodLabel, "u1", second.batch.id)).taxInquiry.status, "pending");
+
+  const cleared = await lib.clearStudentRecord({
+    period: periodLabel,
+    studentUid: "u1",
+    batchId: first.batch.id,
+  });
+  assert.equal(cleared.ok, true);
+  assert.equal(await lib.getRecord(periodLabel, "u1", first.batch.id), null);
+  assert.notEqual(await lib.getRecord(periodLabel, "u1", second.batch.id), null);
 });
 
 test("manifest exposes the delegatable manager permissions and matches the latest changelog", () => {
