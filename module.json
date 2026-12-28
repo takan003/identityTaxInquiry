@@ -14,7 +14,7 @@
   "author": {
     "author": "takan003",
     "authorUrl": "https://github.com/takan003",
-    "version": "0.1.62",
+    "version": "0.1.63",
     "releasedAt": "2026-12-28"
   },
   "provides": { "student": true, "parent": true, "staff": true, "admin": true },
@@ -71,6 +71,13 @@
   ],
   "hooks": [],
   "changelog": [
+    {
+      "version": "0.1.63",
+      "releasedAt": "2026-12-28",
+      "notes": [
+        "修正被指派為承辦人員的教職員進入教職員頁時，畫面一直停留在「載入中」的問題。"
+      ]
+    },
     {
       "version": "0.1.62",
       "releasedAt": "2026-12-28",

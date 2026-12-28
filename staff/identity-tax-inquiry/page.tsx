@@ -236,7 +236,7 @@ export default function IdentityTaxInquiryStaffPage() {
         ["完成率", completionRate],
       ];
 
-  if (loading || !managerChecked) {
+  if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center">
         <p className="text-t3">載入中...</p>
@@ -270,7 +270,7 @@ export default function IdentityTaxInquiryStaffPage() {
 
       <IdentityTaxInquiryManagerPanel onAvailabilityChange={handleManagerAvailability} />
 
-      {!managerAllowed && (
+      {managerChecked && !managerAllowed && (
       <div className="content-width space-y-4 mb-8">
         {denied ? (
           <div className="alert-danger rounded-lg p-4 text-sm">{denied}</div>
