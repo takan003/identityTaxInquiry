@@ -347,10 +347,11 @@ export default function IdentityTaxInquiryStaffPage() {
           )}
 
           <section className="border-themed bg-card rounded-lg p-4">
-            <div className="mb-3">
-              <h2 className="text-t1 text-base font-semibold">確認名冊</h2>
-              {batchName && <p className="text-t3 mt-1 text-xs">本次查調：{batchName}</p>}
-            </div>
+            {batchName && (
+              <div className="mb-3">
+                <h2 className="text-t1 text-base font-semibold break-words">{batchName}</h2>
+              </div>
+            )}
             {batch && stripHtmlToText(batch.instructions).trim() && (
               <RichTextContent html={batch.instructions} className="text-t3 mb-3 text-xs" />
             )}

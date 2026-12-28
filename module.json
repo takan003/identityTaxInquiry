@@ -14,7 +14,7 @@
   "author": {
     "author": "takan003",
     "authorUrl": "https://github.com/takan003",
-    "version": "0.1.63",
+    "version": "0.1.64",
     "releasedAt": "2026-12-28"
   },
   "provides": { "student": true, "parent": true, "staff": true, "admin": true },
@@ -71,6 +71,13 @@
   ],
   "hooks": [],
   "changelog": [
+    {
+      "version": "0.1.64",
+      "releasedAt": "2026-12-28",
+      "notes": [
+        "教職員頁確認名冊區塊移除「確認名冊」標題與「本次查調：」文字，查調名稱改以標題字級與粗細直接顯示。"
+      ]
+    },
     {
       "version": "0.1.63",
       "releasedAt": "2026-12-28",
