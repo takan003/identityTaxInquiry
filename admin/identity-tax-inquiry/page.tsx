@@ -65,6 +65,7 @@ interface BatchDialogState {
 }
 
 interface BatchEditForm {
+  name: string;
   inquiryTargets: InquiryTargetConfig;
   openAt: string;
   closeAt: string;
@@ -217,6 +218,7 @@ export default function IdentityTaxInquiryAdminPage({
     const targets = batch.inquiryTargets;
     setEditBatchId(batch.id);
     setEditForm({
+      name: batch.name,
       inquiryTargets: {
         allSchool: targets?.allSchool !== false,
         grades: [...(targets?.grades ?? [])],
@@ -268,6 +270,11 @@ export default function IdentityTaxInquiryAdminPage({
 
   const saveBatchEdit = async () => {
     if (!editBatchId || !editForm || batchSaving) return;
+    const name = editForm.name.trim();
+    if (!name) {
+      setToast({ kind: "error", text: "請輸入查調名稱" });
+      return;
+    }
     setBatchSaving(true);
     try {
       const response = await fetch(apiBase, {
@@ -276,6 +283,7 @@ export default function IdentityTaxInquiryAdminPage({
         body: JSON.stringify({
           action: "batch:update",
           id: editBatchId,
+          name,
           inquiryTargets: editForm.inquiryTargets,
           openAt: fromDateTimeLocal(editForm.openAt),
           closeAt: fromDateTimeLocal(editForm.closeAt),
@@ -1165,6 +1173,20 @@ export default function IdentityTaxInquiryAdminPage({
 
                 {editBatchId === batch.id && editForm && (
                   <div className="border-themed space-y-4 border-t px-3 pt-3 pb-3">
+                    <label className="block">
+                      <span className="text-t2 mb-1 block text-sm font-bold">查調名稱</span>
+                      <input
+                        type="text"
+                        className="input-theme w-full rounded px-3 py-2 text-sm"
+                        value={editForm.name}
+                        maxLength={BATCH_NAME_MAX}
+                        onChange={(event) =>
+                          setEditForm((prev) => (prev ? { ...prev, name: event.target.value } : prev))
+                        }
+                        aria-label="查調名稱"
+                      />
+                    </label>
+
                     <InquiryTargetEditor
                       apiBase={apiBase}
                       value={editForm.inquiryTargets}
@@ -1240,7 +1262,7 @@ export default function IdentityTaxInquiryAdminPage({
                         type="button"
                         className="btn-primary rounded px-4 py-2 text-sm disabled:opacity-50"
                         onClick={() => void saveBatchEdit()}
-                        disabled={batchSaving}
+                        disabled={batchSaving || !editForm.name.trim()}
                       >
                         {batchSaving ? "儲存中…" : "儲存查調"}
                       </button>
