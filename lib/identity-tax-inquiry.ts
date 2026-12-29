@@ -320,6 +320,32 @@ export async function archiveInquiryBatch(input: {
   return { ok: true, batch };
 }
 
+export async function unarchiveInquiryBatch(input: {
+  id: string;
+  actorUid: string;
+  actorName: string;
+  now?: number;
+}): Promise<InquiryBatchResult> {
+  const snap = await batchesRef().doc(input.id).get();
+  if (!snap.exists) return { ok: false, status: 404, message: "查無此查調條目" };
+  const current = readBatch(snap.id, (snap.data() || {}) as Record<string, unknown>);
+  if (current.status === "active" && !current.archivedAt) return { ok: true, batch: current };
+  const now = input.now ?? Date.now();
+  const batch: IdentityTaxInquiryBatch = {
+    ...current,
+    status: "active",
+    archivedAt: null,
+    archivedBy: "",
+    archivedByName: "",
+    updatedAt: now,
+    updatedBy: input.actorUid,
+    updatedByName: input.actorName,
+  };
+  await batchesRef().doc(batch.id).set(batch);
+  invalidateReadCache(CACHE_PREFIX);
+  return { ok: true, batch };
+}
+
 /** 刪除某查調條目底下所有學生紀錄（刪除條目時一併清除，避免留下孤兒個資） */
 async function deleteBatchRecords(batch: IdentityTaxInquiryBatch): Promise<void> {
   const legacy = isLegacyBatchId(batch.id);
@@ -348,6 +374,27 @@ export async function deleteInquiryBatch(id: string): Promise<
   const batch = readBatch(snap.id, (snap.data() || {}) as Record<string, unknown>);
   await deleteBatchRecords(batch);
   await batchesRef().doc(id).delete();
+  // 舊版查調條目由 ensureLegacyBatch 依「舊版設定欄位或舊版紀錄」自動重建；
+  // 刪除時除了清掉舊版紀錄，也要一併清掉當期的舊版設定欄位，否則下次讀取又會被重建。
+  if (isLegacyBatchId(batch.id)) {
+    const periodInfo = await getCurrentPeriod();
+    const currentPeriod = periodLabelOf(periodInfo);
+    const current = await getSettings();
+    const hasLegacySettings =
+      current.openAt !== null ||
+      current.closeAt !== null ||
+      Boolean(current.instructions && current.instructions.trim()) ||
+      current.inquiryTargets?.allSchool === false;
+    if (batch.period === currentPeriod && hasLegacySettings) {
+      await saveSettings({
+        ...current,
+        openAt: null,
+        closeAt: null,
+        instructions: "",
+        inquiryTargets: normalizeInquiryTargets(undefined),
+      });
+    }
+  }
   invalidateReadCache(CACHE_PREFIX);
   return { ok: true };
 }

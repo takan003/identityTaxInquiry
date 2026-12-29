@@ -22,6 +22,7 @@ import {
   normalizeProgressScope,
   saveSettings,
   statsOf,
+  unarchiveInquiryBatch,
   updateInquiryBatch,
 } from "./identity-tax-inquiry";
 import {
@@ -489,6 +490,30 @@ export async function handleManagementPost(
         });
         return NextResponse.json(
           { success: true, batch: result.batch, message: "已封存查調" },
+          { headers: noStore }
+        );
+      }
+      if (action === "batch:unarchive") {
+        const result = await unarchiveInquiryBatch({
+          id,
+          actorUid: session.uid,
+          actorName,
+        });
+        if (!result.ok) {
+          return NextResponse.json(
+            { success: false, message: result.message },
+            { status: result.status, headers: noStore }
+          );
+        }
+        await logActivity({
+          userId: session.uid,
+          role: session.role,
+          action: "identity_tax_inquiry_batch_unarchived",
+          ip: getClientIp(request),
+          details: `解封存查調「${result.batch.name}」`,
+        });
+        return NextResponse.json(
+          { success: true, batch: result.batch, message: "已解封存查調" },
           { headers: noStore }
         );
       }

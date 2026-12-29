@@ -72,7 +72,7 @@ interface BatchEditForm {
 }
 
 interface BatchConfirmState {
-  action: "archive" | "delete";
+  action: "archive" | "unarchive" | "delete";
   batch: IdentityTaxInquiryBatch;
 }
 
@@ -307,7 +307,12 @@ export default function IdentityTaxInquiryAdminPage({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          action: batchConfirm.action === "archive" ? "batch:archive" : "batch:delete",
+          action:
+            batchConfirm.action === "archive"
+              ? "batch:archive"
+              : batchConfirm.action === "unarchive"
+                ? "batch:unarchive"
+                : "batch:delete",
           id: batchConfirm.batch.id,
         }),
       });
@@ -316,7 +321,7 @@ export default function IdentityTaxInquiryAdminPage({
         setToast({ kind: "error", text: data.message || "更新查調條目失敗" });
         return;
       }
-      if (batchConfirm.action === "archive") {
+      if (batchConfirm.action !== "delete") {
         const saved = data.batch as IdentityTaxInquiryBatch;
         setBatches((prev) => (prev ?? []).map((item) => (item.id === saved.id ? saved : item)));
       } else {
@@ -329,7 +334,13 @@ export default function IdentityTaxInquiryAdminPage({
       setBatchConfirm(null);
       setToast({
         kind: "success",
-        text: data.message || (batchConfirm.action === "archive" ? "已封存查調" : "已刪除查調"),
+        text:
+          data.message ||
+          (batchConfirm.action === "archive"
+            ? "已封存查調"
+            : batchConfirm.action === "unarchive"
+              ? "已解封存查調"
+              : "已刪除查調"),
       });
     } catch {
       setToast({ kind: "error", text: "更新查調條目失敗" });
@@ -1131,6 +1142,15 @@ export default function IdentityTaxInquiryAdminPage({
                         封存
                       </button>
                     )}
+                    {canConfigure && batch.status === "archived" && (
+                      <button
+                        type="button"
+                        className="btn-theme rounded px-3 py-1 text-xs"
+                        onClick={() => setBatchConfirm({ action: "unarchive", batch })}
+                      >
+                        解封存
+                      </button>
+                    )}
                     {canConfigure && (
                       <button
                         type="button"
@@ -1341,7 +1361,7 @@ function BatchConfirmDialog({
   onCancel,
   onConfirm,
 }: {
-  action: "archive" | "delete";
+  action: "archive" | "unarchive" | "delete";
   batchName: string;
   saving: boolean;
   onCancel: () => void;
@@ -1355,7 +1375,16 @@ function BatchConfirmDialog({
     return () => dialog?.close();
   }, []);
 
-  const archive = action === "archive";
+  const actionLabel =
+    action === "archive" ? "封存" : action === "unarchive" ? "解封存" : "刪除";
+  const dialogTitle =
+    action === "archive" ? "封存查調" : action === "unarchive" ? "解封存查調" : "刪除查調";
+  const description =
+    action === "archive"
+      ? "封存後條目與學生紀錄仍會保留供查閱，但學生端改為唯讀、無法再修改。"
+      : action === "unarchive"
+        ? "解封存後條目恢復為進行中，學生端與管理端可依原設定繼續填寫與編輯。"
+        : "刪除後此查調條目與其底下所有學生的確認紀錄都會一併刪除，且無法復原。";
 
   return (
     <dialog
@@ -1371,16 +1400,12 @@ function BatchConfirmDialog({
       style={{ margin: "auto", width: "calc(100% - 2rem)" }}
     >
       <h2 id="batch-confirm-dialog-title" className="text-base font-bold">
-        {archive ? "封存查調" : "刪除查調"}
+        {dialogTitle}
       </h2>
       <p className="text-t2 mt-2 text-sm">
-        確定要{archive ? "封存" : "刪除"}「{batchName}」嗎？
+        確定要{actionLabel}「{batchName}」嗎？
       </p>
-      <p className="text-t3 mt-1 text-xs">
-        {archive
-          ? "封存後條目與學生紀錄仍會保留供查閱，但學生端改為唯讀、無法再修改。"
-          : "刪除後此查調條目與其底下所有學生的確認紀錄都會一併刪除，且無法復原。"}
-      </p>
+      <p className="text-t3 mt-1 text-xs">{description}</p>
       <div className="mt-4 flex flex-wrap justify-end gap-2">
         <button
           type="button"
@@ -1392,11 +1417,15 @@ function BatchConfirmDialog({
         </button>
         <button
           type="button"
-          className={archive ? "btn-primary rounded px-4 py-2 text-sm disabled:opacity-50" : "btn-danger rounded px-4 py-2 text-sm disabled:opacity-50"}
+          className={
+            action === "delete"
+              ? "btn-danger rounded px-4 py-2 text-sm disabled:opacity-50"
+              : "btn-primary rounded px-4 py-2 text-sm disabled:opacity-50"
+          }
           onClick={onConfirm}
           disabled={saving}
         >
-          {saving ? "處理中…" : archive ? "封存" : "刪除"}
+          {saving ? "處理中…" : actionLabel}
         </button>
       </div>
     </dialog>

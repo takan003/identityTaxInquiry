@@ -537,7 +537,10 @@ function batchFixture() {
     "@/lib/firebase-admin": { getAdminDb: () => dbStub },
     "@/lib/module-db": { scopedDb: () => dbStub },
     "@/lib/module-host-data": { getSchoolClassesSetting: async () => ({ grades: [] }) },
-    "@/lib/settings-server": { getCacheTtlSeconds: async () => 0 },
+    "@/lib/settings-server": {
+      getCacheTtlSeconds: async () => 0,
+      getCurrentPeriod: async () => ({ academicYear: 115, semester: 1 }),
+    },
     "@/lib/roster": {},
     "@/lib/read-cache": { cachedRead: async (_key, _ttl, loader) => loader(), invalidateReadCache: () => {} },
     "@/types/roster": {},
@@ -623,6 +626,20 @@ test("inquiry batches can be created, edited, archived and deleted", async () =>
   assert.equal(archived.batch.archivedAt, now + 2000);
   assert.equal(archived.batch.archivedByName, "李組長");
 
+  const unarchived = await lib.unarchiveInquiryBatch({
+    id: created.batch.id,
+    actorUid: "u2",
+    actorName: "李組長",
+    now: now + 2500,
+  });
+  assert.equal(unarchived.ok, true);
+  assert.equal(unarchived.batch.status, "active");
+  assert.equal(unarchived.batch.archivedAt, null);
+  assert.equal(unarchived.batch.archivedBy, "");
+  assert.equal(unarchived.batch.archivedByName, "");
+  assert.equal(unarchived.batch.updatedAt, now + 2500);
+  assert.equal(unarchived.batch.updatedByName, "李組長");
+
   const deleted = await lib.deleteInquiryBatch(created.batch.id);
   assert.equal(deleted.ok, true);
   assert.equal((await lib.listInquiryBatches()).length, 0);
@@ -698,7 +715,10 @@ function storageFixture() {
     "@/lib/firebase-admin": { getAdminDb: () => dbStub },
     "@/lib/module-db": { scopedDb: () => dbStub },
     "@/lib/module-host-data": { getSchoolClassesSetting: async () => ({ grades: [] }) },
-    "@/lib/settings-server": { getCacheTtlSeconds: async () => 0 },
+    "@/lib/settings-server": {
+      getCacheTtlSeconds: async () => 0,
+      getCurrentPeriod: async () => ({ academicYear: 115, semester: 1 }),
+    },
     "@/lib/roster": {},
     "@/lib/read-cache": { invalidateReadCache: () => {} },
     "@/types/roster": {},
@@ -871,7 +891,10 @@ function fullFixture(seed = {}) {
     "@/lib/firebase-admin": { getAdminDb: () => dbStub },
     "@/lib/module-db": { scopedDb: () => dbStub },
     "@/lib/module-host-data": { getSchoolClassesSetting: async () => ({ grades: [] }) },
-    "@/lib/settings-server": { getCacheTtlSeconds: async () => 0 },
+    "@/lib/settings-server": {
+      getCacheTtlSeconds: async () => 0,
+      getCurrentPeriod: async () => ({ academicYear: 115, semester: 1 }),
+    },
     "@/lib/roster": {
       isActiveEntry: (entry) => !entry?.status || entry.status === "active",
       managedModulesOf: () => [],
@@ -1066,6 +1089,21 @@ test("legacy settings or records materialize a fixed legacy batch once", async (
   });
   const fromRecord = await recordsOnly.lib.ensureLegacyBatch(periodLabel);
   assert.equal(fromRecord.id, types.legacyBatchIdOf(periodLabel));
+
+  const deleted = await settingsOnly.lib.deleteInquiryBatch(created.id);
+  assert.equal(deleted.ok, true);
+  assert.equal(settingsOnly.store("identityTaxInquiryBatches").size, 0);
+  const settingsAfter = settingsOnly.store("identityTaxInquirySettings").get("default");
+  assert.equal(settingsAfter.openAt, null);
+  assert.equal(settingsAfter.closeAt, null);
+  assert.equal(settingsAfter.instructions, "");
+  assert.equal(settingsAfter.inquiryTargets.allSchool, true);
+  assert.equal(await settingsOnly.lib.ensureLegacyBatch(periodLabel), null);
+  assert.equal(settingsOnly.store("identityTaxInquiryBatches").size, 0);
+
+  await recordsOnly.lib.deleteInquiryBatch(fromRecord.id);
+  assert.equal(recordsOnly.store("identityTaxInquiryRecords").size, 0);
+  assert.equal(await recordsOnly.lib.ensureLegacyBatch(periodLabel), null);
 });
 
 test("progress for a batch only includes its own targets and records", async () => {
@@ -1263,7 +1301,7 @@ test("manifest exposes the delegatable manager permissions and matches the lates
     manifest.managerPermissions.map((item) => [item.value, item.label])
   );
   assert.match(labels.configure, /清空學生紀錄/);
-  assert.match(labels.configure, /封存／刪除查調/);
+  assert.match(labels.configure, /封存／解封存／刪除查調/);
   assert.match(labels.viewRecords, /教職員端可跨班/);
   assert.match(labels.taxInquiry, /跨班查看名冊/);
   assert.match(labels.export, /本人.*監護人/);

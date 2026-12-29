@@ -14,12 +14,12 @@
   "author": {
     "author": "takan003",
     "authorUrl": "https://github.com/takan003",
-    "version": "0.1.66",
-    "releasedAt": "2026-12-28"
+    "version": "0.1.68",
+    "releasedAt": "2026-12-29"
   },
   "provides": { "student": true, "parent": true, "staff": true, "admin": true },
   "managerPermissions": [
-    { "value": "configure", "label": "管理規則、發起／編輯／封存／刪除查調、清空學生紀錄（可查看查調進度與名冊）" },
+    { "value": "configure", "label": "管理規則、發起／編輯／封存／解封存／刪除查調、清空學生紀錄（可查看查調進度與名冊）" },
     { "value": "viewRecords", "label": "查看註冊身分確認名冊（教職員端可跨班）" },
     { "value": "taxInquiry", "label": "財稅查調作業（跨班查看名冊、更新查調狀態與備註）" },
     { "value": "export", "label": "匯出查調名冊（含父、母、本人、監護人完整身分證字號）" }
@@ -61,6 +61,7 @@
     "identity_tax_inquiry_batch_created",
     "identity_tax_inquiry_batch_updated",
     "identity_tax_inquiry_batch_archived",
+    "identity_tax_inquiry_batch_unarchived",
     "identity_tax_inquiry_batch_deleted"
   ],
   "dataCollections": [
@@ -71,6 +72,21 @@
   ],
   "hooks": [],
   "changelog": [
+    {
+      "version": "0.1.68",
+      "releasedAt": "2026-12-29",
+      "notes": [
+        "查調條目新增「解封存」功能：已封存的查調可在管理頁恢復為進行中，學生端與管理端可依原設定繼續填寫與編輯。",
+        "修正刪除「舊版查調」條目後下次進入又自動出現的問題：刪除舊版查調條目時同步清除當期舊版設定欄位與紀錄，不再被自動重建。"
+      ]
+    },
+    {
+      "version": "0.1.67",
+      "releasedAt": "2026-12-29",
+      "notes": [
+        "查調條目新增「解封存」功能：已封存的查調可在管理頁恢復為進行中，學生端與管理端可依原設定繼續填寫與編輯。"
+      ]
+    },
     {
       "version": "0.1.66",
       "releasedAt": "2026-12-28",
@@ -309,7 +325,7 @@
       "releasedAt": "2026-12-23",
       "notes": [
         "修正管理頁標題字級：改用主程式標準 text-base，避免打包後字級異常放大。",
-        "管理頁「本次查調」與「管理舊查調」卡片暫停顯示，改為「發起查調」按鈕與查調條目列表；條目可向下展開編輯本次查調對象、確認開放／截止時間與實施說明，並可刪除、封存。",
+        "管理頁「本次查調」與「管理舊查調」卡片暫停顯示，改為「發起查調」按鈕與查調條目列表；條目可向下展開編輯本次查調對象、確認開放／截止時間與實施說明，並可刪除、封存、解封存。",
         "新增「查調進度」頁：可依全校／年級／班級檢視確認進度、確認名冊與匯出 CSV；名冊列表遵循省流模式，先顯示 count 摘要，按下顯示列表才載入。"
       ]
     },
